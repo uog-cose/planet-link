@@ -39,7 +39,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
         api<any>(
           `/staff/accounts/?role=youth&q=${encodeURIComponent(playerQuery)}&page=1&limit=30`,
         )
-          .then((r) => setYouth(r.items || []))
+          .then((r) => setYouth((r.items || []).filter((item: any) => item.canEdit)))
           .catch(() => setYouth([])),
       180,
     );
@@ -182,7 +182,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
             </small>
           </div>
         </div>
-        <Button icon={Plus} onClick={create}>
+        <Button icon={Plus} onClick={create} disabled={!selected.length}>
           Create group
         </Button>
       </Card>
@@ -226,7 +226,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                       );
                       setEditPeople((v) => ({
                         ...v,
-                        [g.id]: { query: "", items: r.items || [] },
+                        [g.id]: { query: "", items: (r.items || []).filter((item: any) => item.canEdit) },
                       }));
                     } catch {
                       setEditPeople((v) => ({
@@ -258,6 +258,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                   <div className="group-scoring-setting">
                     <Toggle
                       checked={Boolean(g.includeInactiveMembers)}
+                      disabled={!g.canEdit}
                       onChange={async (includeInactiveMembers) => {
                         try {
                           await api("/staff/groups/members/", {
@@ -294,7 +295,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                         );
                         setEditPeople((v) => ({
                           ...v,
-                          [g.id]: { query: q, items: r.items || [] },
+                          [g.id]: { query: q, items: (r.items || []).filter((item: any) => item.canEdit) },
                         }));
                       }}
                     />
@@ -312,6 +313,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                         key={x.userId}
                         label={x.gamertag}
                         checked={(g.memberIds || []).includes(x.profileId)}
+                        disabled={!g.canEdit}
                         onChange={(v) =>
                           setGroups((gs) =>
                             gs.map((z) =>
@@ -335,7 +337,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                       />
                     ))}
                   </div>
-                  <Button icon={Save} onClick={() => save(g)}>
+                  <Button icon={Save} onClick={() => save(g)} disabled={!g.canEdit}>
                     {t("saveMembers")}
                   </Button>
                   <div className="group-tier-editor">
@@ -354,6 +356,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                         <label>
                           Tier name
                           <input
+                            disabled={!g.canEdit}
                             value={tier.name}
                             onChange={(e) =>
                               setTierDraft((v) => ({
@@ -368,6 +371,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                         <label>
                           XP target
                           <input
+                            disabled={!g.canEdit}
                             type="number"
                             min="1"
                             step="1"
@@ -385,6 +389,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                         <label>
                           Prize
                           <input
+                            disabled={!g.canEdit}
                             value={tier.prize}
                             maxLength={160}
                             onChange={(e) =>
@@ -400,6 +405,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                         </label>
                         <button
                           type="button"
+                          disabled={!g.canEdit}
                           className="button secondary"
                           onClick={() =>
                             setTierDraft((v) => ({
@@ -415,6 +421,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                     <div className="top-actions">
                       <Button
                         variant="secondary"
+                        disabled={!g.canEdit}
                         onClick={() =>
                           setTierDraft((v) => ({
                             ...v,
@@ -433,6 +440,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
                       </Button>
                       <Button
                         icon={Save}
+                        disabled={!g.canEdit}
                         onClick={async () => {
                           try {
                             const tiers = (tierDraft[g.id] || [])

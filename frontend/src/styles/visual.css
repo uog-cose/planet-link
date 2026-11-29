@@ -6608,3 +6608,10 @@ textarea:focus-visible {
 .attendance-days-config { margin: 14px 0 18px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 
 .attendance-restore-panel { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); display: grid; gap: 10px; }
+
+/* Future youth-map events are informational and intentionally not interactive. */
+.yq-map-pin.future span {
+  background: var(--muted);
+  opacity: .65;
+  filter: grayscale(1);
+}

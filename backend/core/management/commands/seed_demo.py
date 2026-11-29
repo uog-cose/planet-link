@@ -23,9 +23,9 @@ class Command(BaseCommand):
    b,_=Badge.objects.get_or_create(name=n,defaults={'description':d,'icon':'sparkles'}); ProfileBadge.objects.get_or_create(profile=Profile.objects.get(user__username='alex'),badge=b)
   for n,d,r in [('Make a Mark','Create something original',50),('Team Player','Support a group activity',75),('Try Something New','Complete a new challenge',100)]:
    s,_=Skill.objects.get_or_create(name=n,programme=prog,defaults={'description':d,'xp_reward':r});ProfileSkill.objects.get_or_create(profile=Profile.objects.get(user__username='alex'),skill=s,defaults={'progress':70})
-  Challenge.objects.get_or_create(title='Capture the Moment',programme=prog,defaults={'kind':'drawing','description':'Take part in today’s activity and earn XP.','xp_reward':120,'due_at':timezone.now()+timedelta(days=2)})
+  capture_challenge,_ = Challenge.objects.get_or_create(title='Capture the Moment',programme=prog,defaults={'kind':'drawing','description':'Take part in today’s activity and earn XP.','xp_reward':120,'due_at':timezone.now()+timedelta(days=2)})
   Challenge.objects.get_or_create(title='Team Boost',programme=prog,defaults={'description':'Complete a group task together.','xp_reward':180,'due_at':timezone.now()+timedelta(days=5)})
-  GameAssignment.objects.get_or_create(game=Challenge.objects.get(title='Capture the Moment'),target_profile=Profile.objects.get(user__username='alex'),defaults={'assigned_by':User.objects.get(username='worker')})
+  GameAssignment.objects.get_or_create(game=capture_challenge,target_profile=Profile.objects.get(user__username='alex'),defaults={'assigned_by':User.objects.get(username='worker')})
   for reward_name,description,cost,awards in [
    ('Mystery Box','A surprise scratch-card reward.',300,[{'name':'10 XP','xp':10,'quantity':10,'remaining':10,'available':True},{'name':'25 XP','xp':25,'quantity':5,'remaining':5,'available':True},{'name':'50 XP','xp':50,'quantity':2,'remaining':2,'available':True}]),
    ('Studio Pass','Unlock a creative activity reward.',500,[{'name':'25 XP','xp':25,'quantity':8,'remaining':8,'available':True},{'name':'75 XP','xp':75,'quantity':3,'remaining':3,'available':True}])

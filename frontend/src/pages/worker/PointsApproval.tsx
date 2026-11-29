@@ -49,8 +49,8 @@ export function PointsApproval({ role }: { role: "worker" | "admin" }) {
         requestsPromise,
       ]);
       setD({
-        participants: p.items || [],
-        groups: p.groups || [],
+        participants: (p.items || []).filter((item: any) => item.canAward),
+        groups: (p.groups || []).filter((item: any) => item.canAward),
         requests: r.items || [],
       });
     } else {
@@ -59,8 +59,8 @@ export function PointsApproval({ role }: { role: "worker" | "admin" }) {
         requestsPromise,
       ]);
       setD({
-        participants: p.items || [],
-        groups: p.groups || [],
+        participants: (p.items || []).filter((item: any) => item.canAward),
+        groups: (p.groups || []).filter((item: any) => item.canAward),
         requests: r.items || [],
       });
     }

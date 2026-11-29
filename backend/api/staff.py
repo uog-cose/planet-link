@@ -8,24 +8,73 @@ from core.models import GroupTierUnlock
 def worker_participants(request):
     if not require_role(request,["worker","admin"]): return ok({"detail":"Forbidden"},403)
     actor = profile_for(request)
-    programme = active_programme_for(actor)
-    group_qs = Group.objects.all() if actor.role == "admin" else Group.objects.filter(programme=programme)
-    people_qs = Profile.objects.filter(role="youth", user__is_active=True) if actor.role == "admin" else Profile.objects.filter(role="youth", programme=programme, user__is_active=True)
-    groups=list(group_qs.annotate(member_count=Count('members',filter=Q(members__role='youth',members__user__is_active=True))).order_by('programme__name','name').values('id','name','programme_id','member_count'))
-    return ok({"items":[{"id":p.id,"userId":p.user_id,"gamertag":p.gamertag,"avatar":p.avatar,"avatarImageUrl":(request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None),"milestoneTier":milestone_tier(p),"xp":p.current_xp,"programmeId":p.programme_id} for p in people_qs.select_related('programme').order_by("programme__name","gamertag")],"groups":[dict(g,memberCount=g.get('member_count',0)) for g in groups]})
+    selected = active_programme_for(actor)
+    group_qs = Group.objects.all().select_related('programme')
+    people_qs = Profile.objects.filter(role="youth").exclude(gamertag='Deleted account').select_related('programme','user').order_by('programme__name','gamertag')
+    groups=list(group_qs.annotate(member_count=Count('members',filter=Q(members__role='youth',members__user__is_active=True))).order_by('programme__name','name').values('id','name','programme_id','programme__name','member_count'))
+    items=[]
+    for person in people_qs:
+        memberships=[]
+        for membership in ProgrammeMembership.objects.filter(user=person.user).select_related('programme').order_by('programme__name'):
+            programme=membership.programme
+            progress=ProgrammeMemberProgress.objects.filter(profile=person,programme=programme).first()
+            memberships.append({
+                'programmeId':programme.id,'programmeName':programme.name,'status':membership.status,
+                'currentXp':progress.current_xp if progress else 0,
+                'lifetimeXp':progress.lifetime_xp if progress else 0,
+                'level':progress.level if progress else 1,
+                'attendanceCount':Attendance.objects.filter(participant=person,programme=programme).count(),
+                'pointsTransactionCount':XPTransaction.objects.filter(target=person,programme=programme).count(),
+                'groupNames':list(GroupMembership.objects.filter(profile=person,group__programme=programme).values_list('group__name',flat=True).distinct()),
+            })
+        selected_membership=next((m for m in memberships if selected and m['programmeId']==selected.id and m['status']=='active'),None)
+        items.append({
+            'id':person.id,'userId':person.user_id,'gamertag':person.gamertag,'avatar':person.avatar,
+            'avatarImageUrl':request.build_absolute_uri(f'/api/profile/avatar-image/{person.id}/') if person.avatar_image else None,
+            'milestoneTier':milestone_tier(person,selected) if selected_membership else 'grey','milestoneColor':milestone_color(person,selected) if selected_membership else '#6f778d',
+            'xp':selected_membership['currentXp'] if selected_membership else 0,
+            'programmeId':person.programme_id,'programmes':memberships,
+            'canEdit':actor.role=='admin' or (bool(selected_membership) and person.user.is_active and user_can_access_programme(actor.user,selected)),'canAward':bool(selected_membership and person.user.is_active),
+        })
+    return ok({'items':items,'groups':[{**g,'memberCount':g.get('member_count',0),'programmeName':g.get('programme__name'),'canEdit':actor.role=='admin' or (selected and g['programme_id']==selected.id),'canAward':bool(selected and g['programme_id']==selected.id and g.get('member_count',0)>0)} for g in groups],'selectedProgrammeId':selected.id if selected else None})
+
+@require_http_methods(["GET"])
+def worker_participant_history(request):
+    actor=require_role(request,['worker','admin'])
+    if not actor:return ok({'detail':'Forbidden'},403)
+    try:
+        profile=Profile.objects.select_related('user').get(pk=safe_int(request.GET.get('profileId'),minimum=1),role='youth')
+    except (ValueError,Profile.DoesNotExist):
+        return ok({'detail':'Young person not found'},404)
+    programmes=[]
+    memberships=ProgrammeMembership.objects.filter(user=profile.user).select_related('programme').order_by('programme__name')
+    for membership in memberships:
+        programme=membership.programme
+        progress=ProgrammeMemberProgress.objects.filter(profile=profile,programme=programme).first()
+        attendance=list(Attendance.objects.filter(participant=profile,programme=programme).select_related('session__event').order_by('-attended_at').values('attendance_date','attended_at','session__event__title'))
+        points=list(XPTransaction.objects.filter(target=profile,programme=programme).order_by('-created_at').values('amount','source','reason','created_at'))
+        groups=list(GroupMembership.objects.filter(profile=profile,group__programme=programme).select_related('group').order_by('-joined_at').values('group__name','group__xp','status','joined_at','left_at','reason'))
+        programmes.append({
+            'programmeId':programme.id,'programmeName':programme.name,'membershipStatus':membership.status,
+            'currentXp':progress.current_xp if progress else 0,'lifetimeXp':progress.lifetime_xp if progress else 0,
+            'level':progress.level if progress else 1,'streak':progress.streak if progress else 0,
+            'attendance':attendance,'points':points,'groups':groups,
+        })
+    return ok({'profileId':profile.id,'gamertag':profile.gamertag,'programmes':programmes})
+
 
 @require_http_methods(["POST"])
 def assign_avatar(request):
     if not require_role(request,["worker","admin"]): return ok({"detail":"Forbidden"},403)
     body=parse_json(request) or {}
-    try: target=Profile.objects.get(id=int(body.get("profileId")),role="youth") if profile_for(request).role=='admin' else Profile.objects.get(id=int(body.get("profileId")),role="youth",programme=active_programme_for(profile_for(request)))
+    try: target=Profile.objects.get(id=int(body.get("profileId")),role="youth") if profile_for(request).role=='admin' else profiles_in_programme(active_programme_for(profile_for(request))).get(id=int(body.get("profileId")))
     except (ValueError,TypeError,Profile.DoesNotExist): return ok({"detail":"Young person not found"},404)
     avatar=str(body.get("avatar","orbit"))[:40]
     if avatar not in {"orbit","comet","rocket","star","moon","wave","alex","ben","charlie","daniel","ethan","finley","george","henry","jack","logan","ava","bella","chloe","daisy","ella","freya","grace","holly","isabella","sophie"}: return ok({"detail":"Avatar not available"},400)
     target.avatar=avatar
     if target.avatar_image: target.avatar_image.delete(save=False)
     target.save(update_fields=["avatar","avatar_image"])
-    return ok({"ok":True,"avatar":avatar,"milestoneTier":milestone_tier(target)})
+    return ok({"ok":True,"avatar":avatar,"milestoneTier":milestone_tier(target, active_programme_for(profile_for(request)))})
 
 @require_http_methods(["POST"])
 def assign_avatar_upload(request):
@@ -54,73 +103,154 @@ def assign_avatar_upload(request):
         buffer=io.BytesIO(); image.save(buffer,format=fmt_out,optimize=True)
     except Exception:
         return ok({'detail':'The avatar file could not be validated as a safe image'},400)
-    try: target=Profile.objects.get(id=int(request.POST.get('profileId')),role='youth',user__is_active=True) if actor.role=='admin' else Profile.objects.get(id=int(request.POST.get('profileId')),role='youth',programme=active_programme_for(actor),user__is_active=True)
+    try: target=Profile.objects.get(id=int(request.POST.get('profileId')),role='youth',user__is_active=True) if actor.role=='admin' else profiles_in_programme(active_programme_for(actor)).get(id=int(request.POST.get('profileId')))
     except (ValueError,TypeError,Profile.DoesNotExist):return ok({'detail':'Young person not found'},404)
     if target.avatar_image: target.avatar_image.delete(save=False)
     target.avatar_image.save(f'{target.id}{out_ext}',ContentFile(buffer.getvalue()),save=False)
     target.save(update_fields=['avatar_image'])
     AuditLog.objects.create(actor=request.user,action='avatar_uploaded',target=str(target.id),detail={'contentType':content_type,'size':len(buffer.getvalue())})
-    return ok({'ok':True,'avatarImageUrl':request.build_absolute_uri(f'/api/profile/avatar-image/{target.id}/'),'milestoneTier':milestone_tier(target),'milestoneColor':milestone_color(target)})
+    return ok({'ok':True,'avatarImageUrl':request.build_absolute_uri(f'/api/profile/avatar-image/{target.id}/'),'milestoneTier':milestone_tier(target, active_programme_for(actor)),'milestoneColor':milestone_color(target, active_programme_for(actor))})
 
 @require_http_methods(["GET","POST"])
 def staff_accounts(request):
     actor=require_role(request,['worker','admin'])
     if not actor:return ok({'detail':'Forbidden'},403)
     if request.method=='GET':
-        qs=User.objects.filter(profile__isnull=False).select_related('profile','profile__programme').exclude(username__startswith='deleted_') if actor.role=='admin' else User.objects.filter(profile__isnull=False,profile__programme=active_programme_for(actor)).exclude(username__startswith='deleted_').exclude(profile__gamertag='Deleted account').select_related('profile')
-        if actor.role=='worker':qs=qs.filter(profile__role='youth')
+        qs=User.objects.filter(profile__isnull=False).select_related('profile','profile__programme').exclude(username__startswith='deleted_')
+        if actor.role=='worker':
+            # Workers have organisation-wide read visibility; write endpoints still
+            # enforce assignment to the currently selected programme.
+            qs=qs.filter(profile__role='youth').exclude(profile__gamertag='Deleted account')
         q=str(request.GET.get('q','')).strip()
         role=str(request.GET.get('role','')).strip()
         if role in {'youth','worker','admin'}: qs=qs.filter(profile__role=role)
         if q: qs=qs.filter(models.Q(profile__gamertag__icontains=q)|models.Q(username__icontains=q))
-        total=qs.count()
+        total=qs.distinct().count()
         try: page=max(1,int(request.GET.get('page','1')))
         except ValueError: page=1
         try: limit=max(10,min(100,int(request.GET.get('limit','40'))))
         except ValueError: limit=40
-        rows=qs.order_by('profile__role','profile__gamertag')[(page-1)*limit:page*limit]
-        return ok({'items':[{'userId':u.id,'profileId':u.profile.id,'username':u.username,'gamertag':u.profile.gamertag,'role':u.profile.role,'avatar':u.profile.avatar,'isActive':bool(u.is_active),'programmeId':u.profile.programme_id,'programmeName':u.profile.programme.name if u.profile.programme_id else None} for u in rows],'total':total,'page':page,'limit':limit,'hasMore':page*limit<total})
+        rows=qs.distinct().order_by('profile__role','profile__gamertag')[(page-1)*limit:page*limit]
+        items=[]
+        for u in rows:
+            memberships=list(ProgrammeMembership.objects.filter(user=u).select_related('programme').order_by('programme__name').values('programme_id','programme__name','status'))
+            items.append({'userId':u.id,'profileId':u.profile.id,'username':u.username,'gamertag':u.profile.gamertag,'role':u.profile.role,'avatar':u.profile.avatar,'isActive':bool(u.is_active),'programmeId':u.profile.programme_id,'programmeName':u.profile.programme.name if u.profile.programme_id else None,'programmes':[{'id':m['programme_id'],'name':m['programme__name'],'status':m['status']} for m in memberships],'selectedProgrammeId':active_programme_for(actor).id if active_programme_for(actor) else None,'canEdit':actor.role=='admin' or profile_has_active_membership(u.profile,active_programme_for(actor))})
+        return ok({'items':items,'total':total,'page':page,'limit':limit,'hasMore':page*limit<total})
     body=parse_json(request) or {}
+    if body.get('action') in {'archive_membership','restore_membership','set_memberships'}:
+        if actor.role != 'admin':
+            return ok({'detail':'Only administrators can change programme memberships.'},403)
+        try:
+            target = User.objects.select_related('profile').get(id=int(body.get('userId')), profile__role__in=['youth','worker'])
+        except (TypeError,ValueError,User.DoesNotExist):
+            return ok({'detail':'Account not found.'},404)
+        if body.get('action') == 'set_memberships':
+            raw_ids = body.get('programmeIds')
+            if not isinstance(raw_ids,list) or not raw_ids:
+                return ok({'detail':'Assign at least one programme.'},400)
+            try: programme_ids = list(dict.fromkeys(safe_int(x,minimum=1) for x in raw_ids))
+            except ValueError: return ok({'detail':'Invalid programme selection.'},400)
+            programmes = list(Programme.objects.filter(id__in=programme_ids,active=True,status='active').order_by('name','id'))
+            if len(programmes) != len(programme_ids): return ok({'detail':'One or more selected programmes are unavailable.'},400)
+            with transaction.atomic():
+                # Keep the same lock order as XP awards: Profile, membership, then progress.
+                target_profile = Profile.objects.select_for_update(of=('self',)).get(pk=target.profile_id)
+                existing = {m.programme_id:m for m in ProgrammeMembership.objects.select_for_update().filter(user=target)}
+                for pid, membership in existing.items():
+                    if pid not in programme_ids and membership.status == 'active':
+                        membership.status='archived'; membership.archived_at=timezone.now(); membership.changed_by=request.user; membership.reason='Membership removed by administrator'; membership.save(update_fields=['status','archived_at','changed_by','reason','updated_at'])
+                for programme in programmes:
+                    membership = existing.get(programme.id)
+                    if membership:
+                        membership.status='active'; membership.archived_at=None; membership.changed_by=request.user; membership.reason='Membership restored/assigned by administrator'; membership.save(update_fields=['status','archived_at','changed_by','reason','updated_at'])
+                    else:
+                        ProgrammeMembership.objects.create(user=target,programme=programme,assigned_by=request.user,changed_by=request.user)
+                if target_profile.programme_id not in programme_ids:
+                    target_profile.programme=programmes[0]
+                    new_progress=ProgrammeMemberProgress.objects.filter(profile=target_profile,programme=programmes[0]).first()
+                    target_profile.current_xp=new_progress.current_xp if new_progress else 0
+                    target_profile.lifetime_xp=new_progress.lifetime_xp if new_progress else 0
+                    target_profile.group_xp=new_progress.group_xp if new_progress else 0
+                    target_profile.level=new_progress.level if new_progress else 1
+                    target_profile.streak=new_progress.streak if new_progress else 0
+                    target_profile.attendance_days=new_progress.attendance_days if new_progress else None
+                    target_profile.save(update_fields=['programme','current_xp','lifetime_xp','group_xp','level','streak','attendance_days','updated_at'])
+                AuditLog.objects.create(actor=request.user,action='programme_memberships_updated',target=str(target.profile_id),detail={'programmeIds':programme_ids})
+            return ok({'ok':True,'programmeIds':programme_ids})
+        try:
+            programme = Programme.objects.get(id=int(body.get('programmeId')))
+            membership = ProgrammeMembership.objects.get(user=target,programme=programme)
+        except (TypeError,ValueError,Programme.DoesNotExist,ProgrammeMembership.DoesNotExist):
+            return ok({'detail':'Membership not found.'},404)
+        if body.get('action') == 'archive_membership':
+            if target.profile.programme_id == programme.id:
+                return ok({'detail':'Select another default programme before archiving this membership.'},400)
+            membership.status='archived'; membership.archived_at=timezone.now(); membership.changed_by=request.user; membership.reason=str(body.get('reason','Archived by administrator'))[:240]
+        else:
+            if not programme.active or programme.status != 'active': return ok({'detail':'Archived programmes cannot be restored to active membership.'},400)
+            membership.status='active'; membership.archived_at=None; membership.changed_by=request.user; membership.reason=str(body.get('reason','Restored by administrator'))[:240]
+        membership.save(update_fields=['status','archived_at','changed_by','reason','updated_at'])
+        AuditLog.objects.create(actor=request.user,programme=programme,action='programme_membership_archived' if membership.status=='archived' else 'programme_membership_restored',target=str(target.profile_id),detail={'userId':target.id,'programmeId':programme.id,'reason':membership.reason})
+        return ok({'ok':True,'status':membership.status,'programmeId':programme.id})
+
     if body.get('action') == 'reassign_programme':
         if actor.role != 'admin':
             return ok({'detail':'Only administrators can reassign programme membership.'},403)
+        if body.get('confirmResetPoints') is not True:
+            return ok({'detail':'Explicit confirmation is required because all points across every programme will be permanently deleted.'},400)
         try:
             target = User.objects.select_related('profile').get(id=int(body.get('userId')), profile__role__in=['youth', 'worker'])
             destination = Programme.objects.get(id=int(body.get('programmeId')), active=True, status='active')
         except (TypeError, ValueError, User.DoesNotExist, Programme.DoesNotExist):
             return ok({'detail':'Select a valid account and active destination programme.'},404)
-        profile = target.profile
+        profile = Profile.objects.select_for_update().get(pk=target.profile_id)
         old_programme_id = profile.programme_id
         if old_programme_id == destination.id:
             return ok({'ok':True,'programmeId':destination.id,'detail':'Account is already assigned to this programme.'})
         with transaction.atomic():
             if old_programme_id:
-                AttendanceSession.objects.filter(
-                    programme_id=old_programme_id, created_by=target, active=True
-                ).update(active=False)
-            GroupMembership.objects.filter(
-                profile=profile, status__in=['active', 'inactive'], left_at__isnull=True
-            ).update(
-                status='transferred', left_at=timezone.now(),
-                changed_by=request.user, reason='Programme reassignment',
-            )
-            profile.groups.clear()
+                old_programme = Programme.objects.select_for_update().filter(pk=old_programme_id).first()
+                AttendanceSession.objects.filter(programme_id=old_programme_id, created_by=target, active=True).update(active=False)
+                GroupMembership.objects.filter(profile=profile, group__programme_id=old_programme_id, status__in=['active','inactive'], left_at__isnull=True).update(status='transferred',left_at=timezone.now(),changed_by=request.user,reason='Programme reassignment')
+                profile.groups.remove(*list(profile.groups.filter(programme_id=old_programme_id)))
+                ProgrammeMembership.objects.filter(user=target,programme_id=old_programme_id).update(status='archived',archived_at=timezone.now(),changed_by=request.user,reason='Reassigned; all points permanently deleted')
+            # The user explicitly confirmed a complete points reset. Remove every
+            # programme ledger, request and mutable progress row, while retaining
+            # attendance and group-membership history for read-only audit purposes.
+            affected_group_ids=list(GroupXPContribution.objects.filter(transaction__target=profile).values_list('group_id',flat=True).distinct())
+            GroupXPContribution.objects.filter(transaction__target=profile).delete()
+            XPTransaction.objects.filter(target=profile).delete()
+            # Keep game performance history, but do not leave stale XP-awarded
+            # figures after the player's points ledger has been reset.
+            GameAttempt.objects.filter(profile=profile).exclude(xp_awarded=0).update(xp_awarded=0)
+            PointAwardRequest.objects.filter(target=profile).delete()
+            PublicPointRequest.objects.filter(target=profile).delete()
+            ProfileBadge.objects.filter(profile=profile).delete()
+            ProgrammeMemberProgress.objects.filter(profile=profile).delete()
+            DailyLogin.objects.filter(profile=profile).delete()
+            LoginStreakAward.objects.filter(profile=profile).delete()
+            for group in Group.objects.filter(id__in=affected_group_ids):
+                contribution_total=GroupXPContribution.objects.filter(group=group).aggregate(total=Sum('amount'))['total'] or 0
+                group.xp=max(0,int(group.historical_xp or 0)+int(contribution_total))
+                group.save(update_fields=['xp'])
+            destination_membership, _ = ProgrammeMembership.objects.get_or_create(user=target,programme=destination,defaults={'assigned_by':request.user,'changed_by':request.user})
+            destination_membership.status='active'; destination_membership.archived_at=None; destination_membership.changed_by=request.user; destination_membership.reason='Reassigned by administrator'; destination_membership.save(update_fields=['status','archived_at','changed_by','reason','updated_at'])
             profile.programme = destination
             profile.attendance_days = None
             profile.streak = 0
-            profile.save(update_fields=['programme', 'attendance_days', 'streak', 'updated_at'])
-            ProgrammeMembership.objects.filter(user=target).exclude(
-                programme=destination
-            ).delete()
-            ProgrammeMembership.objects.get_or_create(user=target, programme=destination)
-            AuditLog.objects.create(
-                actor=request.user, programme=destination,
-                action='profile_reassigned_programme', target=str(profile.id),
-                detail={'fromProgrammeId': old_programme_id, 'toProgrammeId': destination.id},
-            )
-        return ok({'ok':True,'programmeId':destination.id})
+            profile.current_xp = 0
+            profile.lifetime_xp = 0
+            profile.group_xp = 0
+            profile.level = 1
+            profile.save(update_fields=['programme','attendance_days','streak','current_xp','lifetime_xp','group_xp','level','updated_at'])
+            if profile.role == 'youth':
+                ProgrammeMemberProgress.objects.create(profile=profile,programme=destination)
+            AuditLog.objects.create(actor=request.user,programme=destination,action='profile_reassigned_programme',target=str(profile.id),detail={'fromProgrammeId':old_programme_id,'toProgrammeId':destination.id,'allProgrammePointsDeleted':True,'attendanceHistoryRetained':True})
+        return ok({'ok':True,'programmeId':destination.id,'allProgrammePointsDeleted':True,'attendanceHistoryRetained':True})
     if body.get('action') in {'set_access','delete'}:
-        try: target=User.objects.select_related('profile').get(id=int(body.get('userId'))) if actor.role=='admin' else User.objects.select_related('profile').get(id=int(body.get('userId')),profile__programme=active_programme_for(actor))
+        if actor.role != 'admin':
+            return ok({'detail':'Only administrators can change account-wide access or delete accounts.'},403)
+        try: target=User.objects.select_related('profile').get(id=int(body.get('userId'))) if actor.role=='admin' else User.objects.select_related('profile').get(id=int(body.get('userId')),programme_memberships__programme=active_programme_for(actor),programme_memberships__status='active')
         except (TypeError,ValueError,User.DoesNotExist,Profile.DoesNotExist): return ok({'detail':'Account not found'},404)
         if target.id==request.user.id: return ok({'detail':'You cannot change your own account access here'},400)
         target_profile=target.profile
@@ -154,12 +284,25 @@ def staff_accounts(request):
     if User.objects.filter(username__iexact=username).exists():return ok({'detail':'Username already exists'},409)
     programme=active_programme_for(actor)
     if not programme:return ok({'detail':'No active programme'},400)
+    raw_programme_ids = body.get('programmeIds') if actor.role == 'admin' else [programme.id]
+    if not isinstance(raw_programme_ids,list) or not raw_programme_ids:
+        return ok({'detail':'Select at least one programme for this account.'},400)
+    try: programme_ids = list(dict.fromkeys(safe_int(x,minimum=1) for x in raw_programme_ids))
+    except ValueError: return ok({'detail':'Invalid programme selection.'},400)
+    programmes = list(Programme.objects.filter(id__in=programme_ids,active=True,status='active').order_by('name','id'))
+    if len(programmes) != len(programme_ids): return ok({'detail':'One or more selected programmes are unavailable.'},400)
+    if actor.role == 'worker' and programme.id not in programme_ids:
+        return ok({'detail':'Youth workers can only assign accounts to their active programme.'},403)
+    programme = next((x for x in programmes if x.id == programme.id), programmes[0])
     avatar=str(body.get('avatar','orbit')).strip()[:40]
     allowed_avatars={'orbit','comet','rocket','star','moon','wave','alex','ben','charlie','daniel','ethan','finley','george','henry','jack','logan','ava','bella','chloe','daisy','ella','freya','grace','holly','isabella','sophie'}
     if avatar not in allowed_avatars:return ok({'detail':'Avatar not available'},400)
-    user=User.objects.create_user(username=username,password=password,is_active=True,is_staff=(role=='admin')); Profile.objects.create(user=user,role=role,gamertag=gamertag,programme=programme,avatar=avatar,must_change_password=True); ProgrammeMembership.objects.create(user=user,programme=programme)
-    AuditLog.objects.create(actor=request.user,action='account_created',target=str(user.id),detail={'role':role})
-    return ok({'userId':user.id,'username':username,'gamertag':gamertag,'role':role},201)
+    with transaction.atomic():
+        user=User.objects.create_user(username=username,password=password,is_active=True,is_staff=(role=='admin'))
+        Profile.objects.create(user=user,role=role,gamertag=gamertag,programme=programme,avatar=avatar,must_change_password=True)
+        ProgrammeMembership.objects.bulk_create([ProgrammeMembership(user=user,programme=instance,assigned_by=request.user,changed_by=request.user) for instance in programmes])
+    AuditLog.objects.create(actor=request.user,programme=programme,action='account_created',target=str(user.id),detail={'role':role,'programmeIds':programme_ids})
+    return ok({'userId':user.id,'username':username,'gamertag':gamertag,'role':role,'programmeIds':programme_ids},201)
 
 @require_http_methods(["GET","POST"])
 def staff_groups(request):
@@ -169,9 +312,9 @@ def staff_groups(request):
     if not programme and actor.role != 'admin':return ok({'detail':'No active programme'},400)
     if request.method=='GET':
         items=[]
-        group_queryset = Group.objects.all() if actor.role == 'admin' else Group.objects.filter(programme=programme)
+        group_queryset = Group.objects.all()
         for g in group_queryset.prefetch_related('members','programme').order_by('programme__name','name'):
-            member_qs=g.members.filter(role='youth',programme=g.programme)
+            member_qs=g.members.filter(id__in=profiles_in_programme(g.programme,include_inactive=True).values('id'))
             active_member_qs=member_qs.filter(user__is_active=True)
             member_ids=list(member_qs.values_list('id',flat=True))
             # The group ledger is immutable. Membership edits must never reassign
@@ -195,7 +338,7 @@ def staff_groups(request):
             tiers=g.tier_targets if isinstance(g.tier_targets,list) else []
             valid_tiers=sorted([x for x in tiers if isinstance(x,dict) and str(x.get('name','')).strip() and str(x.get('xp','')).isdigit() and int(x.get('xp',0))>0],key=lambda x:int(x['xp']))
             next_tier=next((x for x in valid_tiers if total<int(x['xp'])),None)
-            items.append({'id':g.id,'name':g.name,'programmeId':g.programme_id,'programmeName':g.programme.name,'xp':total,'memberIds':member_ids,'memberNames':list(member_qs.values_list('gamertag',flat=True)),'activeMemberCount':active_member_qs.count(),'eligibleMembers':eligible_count,'averageXpPerMember':average_xp,'scoringXp':scoring_xp,'includeInactiveMembers':g.include_inactive_members,'tierTargets':valid_tiers,'nextTier':next_tier,'pointsToNext':max(0,int(next_tier['xp'])-total) if next_tier else 0,'progressPercent':min(100,round(total*100/int(next_tier['xp']))) if next_tier else 100})
+            items.append({'id':g.id,'name':g.name,'canEdit':actor.role=='admin' or (programme and g.programme_id==programme.id),'programmeId':g.programme_id,'programmeName':g.programme.name,'xp':total,'memberIds':member_ids,'memberNames':list(member_qs.values_list('gamertag',flat=True)),'activeMemberCount':active_member_qs.count(),'eligibleMembers':eligible_count,'averageXpPerMember':average_xp,'scoringXp':scoring_xp,'includeInactiveMembers':g.include_inactive_members,'tierTargets':valid_tiers,'nextTier':next_tier,'pointsToNext':max(0,int(next_tier['xp'])-total) if next_tier else 0,'progressPercent':min(100,round(total*100/int(next_tier['xp']))) if next_tier else 100})
         return ok({'items':items,'groupScoringConfig':programme.group_scoring_config if programme else {}})
     if not programme:return ok({'detail':'Select an active programme before creating a group'},400)
     body=parse_json(request) or {}; name=str(body.get('name','')).strip()[:120]
@@ -204,7 +347,7 @@ def staff_groups(request):
     if not isinstance(ids,list):return ok({'detail':'Member selection must be a list'},400)
     try: ids=[safe_int(x,minimum=1) for x in ids]
     except ValueError:return ok({'detail':'Member selection contains an invalid player id'},400)
-    members=Profile.objects.filter(id__in=ids,role='youth',programme=programme,user__is_active=True)
+    members=profiles_in_programme(programme).filter(id__in=ids)
     group=Group.objects.create(name=name,programme=programme); group.members.set(members)
     GroupMembership.objects.filter(group=group,status='active',profile__in=members).update(changed_by=request.user)
     group.xp=0
@@ -244,7 +387,7 @@ def staff_group_progress(request):
             unlock,created=GroupTierUnlock.objects.get_or_create(group=group,threshold=int(tier['xp']),defaults={'tier_name':tier['name'],'prize':tier['prize']})
             if created:
                 prize_text=f" Prize: {unlock.prize}." if unlock.prize else ''
-                for member in group.members.filter(role='youth',programme_id=group.programme_id,user__is_active=True):
+                for member in group.members.filter(id__in=profiles_in_programme(group.programme).filter(user__is_active=True).values('id')):
                     create_notification(profile=member,title=f"{group.name} unlocked {unlock.tier_name}!",body=f"Your group reached {unlock.threshold:,} XP.{prize_text}",kind='reward',url='/rewards')
     AuditLog.objects.create(actor=request.user,programme=group.programme,action='group_tiers_updated',target=str(group.id),detail={'tiers':group.tier_targets})
     return ok({'ok':True,'tiers':group.tier_targets})
@@ -274,7 +417,7 @@ def assign_group_members(request):
             )
         group.include_inactive_members=include_inactive_members
         previous_ids=set(group.members.filter(role='youth').values_list('id',flat=True))
-        members=Profile.objects.filter(id__in=member_ids,role='youth',programme=group.programme).filter(Q(user__is_active=True)|Q(id__in=previous_ids))
+        members=profiles_in_programme(group.programme,include_inactive=True).filter(id__in=member_ids).filter(Q(user__is_active=True)|Q(id__in=previous_ids))
         current_ids=set(members.values_list('id',flat=True))
         removed_ids=previous_ids-current_ids
         if removed_ids:
@@ -309,12 +452,12 @@ def staff_rewards(request):
         rewards=list(Reward.objects.filter(programme=programme,active=True).values('id','name','description','start_at','end_at','awards','fallback_xp'))
         assignment_rows=list(RewardAssignment.objects.filter(active=True,reward__programme=programme).select_related('reward','target_group','target_profile').order_by('reward_id','id'))
         groups=list(Group.objects.filter(programme=programme).prefetch_related('members').order_by('name'))
-        youth=list(Profile.objects.filter(role='youth',programme=programme,user__is_active=True).values('id','gamertag','avatar'))
+        youth=list(profiles_in_programme(programme).values('id','gamertag','avatar'))
         assignment_items=[]
         covered_profiles=set()
         active_group_assignments=[a for a in assignment_rows if a.target_group_id]
         for a in active_group_assignments:
-            member_list=[m for m in a.target_group.members.all() if m.role=='youth' and m.programme_id==programme.id and m.user.is_active]
+            member_list=[m for m in a.target_group.members.all() if m.role=='youth' and ProgrammeMembership.objects.filter(user_id=m.user_id,programme=programme,status='active').exists() and m.user.is_active]
             member_ids={m.id for m in member_list}
             if not member_ids: continue
             assignment_items.append({'id':a.id,'reward_id':a.reward_id,'target_group_id':a.target_group_id,'target_profile_id':None,'playerCount':len(member_ids),'assignmentIds':[a.id]})
@@ -322,7 +465,7 @@ def staff_rewards(request):
         for a in assignment_rows:
             if a.target_group_id or (a.target_profile_id and (a.reward_id,a.target_profile_id) in covered_profiles): continue
             assignment_items.append({'id':a.id,'reward_id':a.reward_id,'target_group_id':None,'target_profile_id':a.target_profile_id,'playerCount':1,'assignmentIds':[a.id]})
-        group_payload=[{'id':g.id,'name':g.name,'memberCount':sum(1 for m in g.members.all() if m.role=='youth' and m.programme_id==programme.id and m.user.is_active)} for g in groups]
+        group_payload=[{'id':g.id,'name':g.name,'memberCount':sum(1 for m in g.members.all() if m.role=='youth' and ProgrammeMembership.objects.filter(user_id=m.user_id,programme=programme,status='active').exists() and m.user.is_active)} for g in groups]
         fulfillments=list(RewardFulfillment.objects.filter(claim__reward__programme=programme,claim__award_type__in=['physical','voucher','other']).select_related('claim','claim__reward','claim__profile','fulfilled_by').order_by('-created_at')[:200].values('id','status','notes','fulfilled_at','created_at','claim_id','claim__award_name','claim__amount','claim__reward__name','claim__profile__id','claim__profile__gamertag'))
         return ok({'items':rewards,'assignments':assignment_items,'groups':group_payload,'youth':youth,'fulfillments':fulfillments})
     body=parse_json(request) or {}
@@ -413,7 +556,7 @@ def staff_rewards(request):
         if target_type=='group':
             target=Group.objects.filter(pk=target_id,programme=programme).first()
             if not target:return ok({'detail':'Group not found'},404)
-            members=list(target.members.filter(role='youth',programme=programme,user__is_active=True))
+            members=list(target.members.filter(id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id')))
             if not members:return ok({'detail':'This group has no active young people to receive the scratch card.'},400)
             if RewardAssignment.objects.filter(reward=reward,active=True,target_group=target).exists(): return ok({'detail':'This scratch card is already assigned to this group'},409)
             if RewardAssignment.objects.filter(reward=reward,active=True,target_profile__isnull=False,target_profile__groups=target).exists(): return ok({'detail':'This scratch card is already assigned directly to a member of that group'},409)
@@ -424,7 +567,7 @@ def staff_rewards(request):
             AuditLog.objects.create(actor=request.user,action='scratch_card_assigned',target=str(reward.id),detail={'assignmentId':group_assignment.id,'targetType':'group','targetId':target_id,'updatedCount':len(members)})
             return ok({'assignmentId':group_assignment.id,'updatedCount':len(members)},201)
         if target_type=='youth':
-            target=Profile.objects.filter(pk=target_id,role='youth',programme=programme,user__is_active=True).first()
+            target=profiles_in_programme(programme).filter(pk=target_id).first()
             if not target:return ok({'detail':'Young person not found'},404)
             if RewardAssignment.objects.filter(reward=reward,active=True,target_profile=target).exists(): return ok({'detail':'This scratch card is already assigned to this young person'},409)
             if RewardAssignment.objects.filter(reward=reward,active=True,target_group__members=target).exists(): return ok({'detail':'This scratch card is already assigned to this young person through a group'},409)
@@ -522,7 +665,7 @@ def game_assignments(request):
         games = list(Challenge.objects.filter(programme=programme).order_by('-active', '-start_at', '-id').values(
             'id','title','description','xp_reward','start_at','end_at','due_at','kind','shape','score_ranges','game_config','retries_per_player','scoring_policy','active'))
         groups = list(Group.objects.filter(programme=programme).values('id','name'))
-        youth = list(Profile.objects.filter(role='youth', programme=programme).values('id','gamertag','avatar'))
+        youth = list(profiles_in_programme(programme).values('id','gamertag','avatar'))
         assignments = list(GameAssignment.objects.filter(game__programme=programme).order_by('-active','-assigned_at','-id').values(
             'id','game_id','game__title','target_group_id','target_group__name','target_profile_id','target_profile__gamertag','due_at','assigned_at','active'))
         return ok({'games':games,'groups':groups,'youth':youth,'assignments':assignments})
@@ -543,7 +686,7 @@ def game_assignments(request):
             AuditLog.objects.create(actor=request.user,action='game_assignment_revoked',target=str(assignment.id),detail={'gameId':assignment.game_id})
             return ok({'ok':True,'active':False})
         group = Group.objects.filter(id=body.get('groupId'),programme=programme).first() if body.get('groupId') else None
-        profile = Profile.objects.filter(id=body.get('profileId'),role='youth',programme=programme,user__is_active=True).first() if body.get('profileId') else None
+        profile = profiles_in_programme(programme).filter(id=body.get('profileId')).first() if body.get('profileId') else None
         if bool(group)==bool(profile):
             return ok({'detail':'Choose one group or one young person'},400)
         if group and GameAssignment.objects.filter(game=assignment.game,active=True,target_group=group).exists():
@@ -683,7 +826,7 @@ def game_assignments(request):
         return ok({'id':game.id,'updated':True},200 if not creating else 201)
     group=Group.objects.filter(id=body.get('groupId'),programme=programme).first() if body.get('groupId') else None
     if group:
-        profiles=list(Profile.objects.filter(id__in=profile_ids or [],role='youth',programme=programme,user__is_active=True)) if profile_ids else []
+        profiles=list(profiles_in_programme(programme).filter(id__in=profile_ids or [])) if profile_ids else []
         if profiles:
             return ok({'detail':'Choose either a group or young people, not both.'},400)
         direct_rows=list(GameAssignment.objects.filter(game=game,active=True,target_profile__isnull=False,target_profile__groups=group).select_related('target_profile'))
@@ -702,7 +845,7 @@ def game_assignments(request):
             AuditLog.objects.create(actor=request.user,action='game_assignment_reassigned',target=str(direct.id),detail={'gameId':game.id,'profileId':profile.id,'reason':'completed_lifecycle_reassigned_to_group'})
         existing_group=GameAssignment.objects.filter(game=game,active=True,target_group=group).first()
         if existing_group:
-            members=list(group.members.filter(role='youth',programme=programme,user__is_active=True))
+            members=list(group.members.filter(id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id')))
             incomplete=[]
             for profile in members:
                 if game.kind=='drawing':
@@ -718,14 +861,14 @@ def game_assignments(request):
             existing_group.save(update_fields=['active'])
             AuditLog.objects.create(actor=request.user,action='game_assignment_reassigned',target=str(existing_group.id),detail={'gameId':game.id,'groupId':group.id,'reason':'completed_group_lifecycle_reassigned'})
         assignment=GameAssignment.objects.create(game=game,assigned_by=request.user,target_group=group,due_at=body.get('dueAt') or game.due_at)
-        members=group.members.filter(role='youth',programme=programme,user__is_active=True)
+        members=group.members.filter(id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id'))
         for member in members: create_notification(profile=member,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/challenges')
         return ok({'id':assignment.id,'count':1},201)
     raw_ids = profile_ids if profile_ids is not None else ([body.get('profileId')] if body.get('profileId') else [])
     try: raw_ids=[int(x) for x in raw_ids]
     except (TypeError,ValueError): return ok({'detail':'Choose valid young people'},400)
     raw_ids=list(dict.fromkeys(raw_ids))[:200]
-    profiles=list(Profile.objects.filter(id__in=raw_ids,role='youth',programme=programme,user__is_active=True))
+    profiles=list(profiles_in_programme(programme).filter(id__in=raw_ids))
     if not profiles:return ok({'detail':'Choose at least one young person'},400)
     if GameAssignment.objects.filter(game=game,active=True,target_group__members__in=profiles).exists(): return ok({'detail':'One or more players already receive this game through a group'},409)
     existing_rows={

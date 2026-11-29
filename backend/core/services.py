@@ -6,9 +6,46 @@ from django.conf import settings
 from django.db import transaction, models
 from django.utils import timezone
 from .config import CONFIG
-from .models import XPTransaction, Notification, PushSubscription, Reward, RewardAssignment, Badge, ProfileBadge, GroupTierUnlock, DailyLogin, LoginStreakAward, Profile, GroupXPContribution
+from .models import XPTransaction, Notification, PushSubscription, Reward, RewardAssignment, Badge, ProfileBadge, GroupTierUnlock, DailyLogin, LoginStreakAward, Profile, GroupXPContribution, ProgrammeMemberProgress, ProgrammeMembership
 
 logger = logging.getLogger('youthquest.notifications')
+
+
+def programme_progress_for(profile, programme, *, lock=False):
+    """Return the per-programme progress row, safely seeding legacy values once.
+
+    The legacy Profile counters are copied only for its existing default
+    programme. Other programme memberships start at zero and never inherit a
+    different programme's points or streak.
+    """
+    if not profile or not programme or profile.role != 'youth':
+        raise ValueError('A young person profile and programme are required')
+    membership_queryset = ProgrammeMembership.objects
+    if lock:
+        membership_queryset = membership_queryset.select_for_update()
+    membership = membership_queryset.filter(user_id=profile.user_id, programme=programme).first()
+    if membership is None and profile.programme_id == programme.id and not ProgrammeMembership.objects.filter(user_id=profile.user_id).exists():
+        # Compatibility for tests/imports and accounts created before membership backfill.
+        ProgrammeMembership.objects.get_or_create(user_id=profile.user_id, programme=programme, defaults={'status': 'active'})
+    elif membership is None or membership.status != 'active':
+        raise ValueError('The young person does not have an active membership in this programme')
+    queryset = ProgrammeMemberProgress.objects
+    if lock:
+        queryset = queryset.select_for_update()
+    defaults = {}
+    if profile.programme_id == programme.id:
+        defaults = {
+            'current_xp': profile.current_xp,
+            'lifetime_xp': profile.lifetime_xp,
+            'group_xp': profile.group_xp,
+            'level': profile.level,
+            'streak': profile.streak,
+            'attendance_days': profile.attendance_days,
+        }
+    progress, _ = queryset.get_or_create(
+        profile=profile, programme=programme, defaults=defaults,
+    )
+    return progress
 
 
 def _push_payload(notification):
@@ -90,56 +127,73 @@ def create_notification(*, profile, title, body, kind='info', url='/notification
     return notification
 
 
-def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, notify=True):
+def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, notify=True, programme=None):
+    """Award XP against one programme ledger without leaking totals across memberships."""
     amount = int(round(amount * float(group_multiplier)))
     if amount == 0:
         return None, target
-    old_level=target.level
+    programme = programme or (target.programme if target and target.programme_id else None)
+    if not programme:
+        raise ValueError('A programme is required when awarding XP')
+    old_level = 1
+    old_lifetime_xp = 0
     with transaction.atomic():
-        target.current_xp = max(0, target.current_xp + amount)
+        # Serialize awards with programme reassignment and membership changes.
+        target = Profile.objects.select_for_update(of=('self',)).select_related('programme', 'user').get(pk=target.pk)
+        progress = programme_progress_for(target, programme, lock=True)
+        old_level = progress.level
+        old_lifetime_xp = progress.lifetime_xp
+        progress.current_xp = max(0, progress.current_xp + amount)
         if amount > 0:
-            target.lifetime_xp += amount
-        target.level = max(1, target.current_xp // 500 + 1)
-        target.save(update_fields=['current_xp', 'lifetime_xp', 'level'])
-        programme = target.programme
+            progress.lifetime_xp += amount
+        progress.level = max(1, progress.current_xp // 500 + 1)
+        progress.save(update_fields=['current_xp', 'lifetime_xp', 'level', 'updated_at'])
+        # Keep legacy fields as a compatibility mirror for the profile's default programme.
+        if target.programme_id == programme.id:
+            target.current_xp = progress.current_xp
+            target.lifetime_xp = progress.lifetime_xp
+            target.level = progress.level
+            target.save(update_fields=['current_xp', 'lifetime_xp', 'level', 'updated_at'])
         tx = XPTransaction.objects.create(target=target, programme=programme, actor=actor, amount=amount, source=str(source)[:80], reason=str(reason)[:240])
-        tx.immutable_hash = hashlib.sha256(f'{tx.id}:{target.id}:{amount}:{tx.created_at}'.encode()).hexdigest()
+        tx.immutable_hash = hashlib.sha256(f'{tx.id}:{target.id}:{programme.id}:{amount}:{tx.created_at}'.encode()).hexdigest()
         tx.save(update_fields=['immutable_hash'])
-        unlocked_group_tiers=[]
+        unlocked_group_tiers = []
         for group in target.groups.filter(programme=programme).select_for_update().prefetch_related('members'):
-            previous_group_xp=int(group.xp or 0)
-            GroupXPContribution.objects.get_or_create(
-                group=group, transaction=tx, defaults={'amount': amount},
-            )
+            previous_group_xp = int(group.xp or 0)
+            GroupXPContribution.objects.get_or_create(group=group, transaction=tx, defaults={'amount': amount})
             group.xp = max(0, group.xp + amount)
             group.save(update_fields=['xp'])
-            tiers=group.tier_targets if isinstance(group.tier_targets,list) else []
+            tiers = group.tier_targets if isinstance(group.tier_targets, list) else []
             for tier in tiers:
-                if not isinstance(tier,dict): continue
-                try: threshold=int(tier.get('xp',0))
-                except (TypeError,ValueError): continue
-                name=str(tier.get('name','')).strip()[:80]
-                if threshold>0 and name and previous_group_xp < threshold <= group.xp:
-                    unlock,created=GroupTierUnlock.objects.get_or_create(group=group,threshold=threshold,defaults={'tier_name':name,'prize':str(tier.get('prize',''))[:160]})
-                    if created: unlocked_group_tiers.append((group,unlock))
+                if not isinstance(tier, dict):
+                    continue
+                try:
+                    threshold = int(tier.get('xp', 0))
+                except (TypeError, ValueError):
+                    continue
+                name = str(tier.get('name', '')).strip()[:80]
+                if threshold > 0 and name and previous_group_xp < threshold <= group.xp:
+                    unlock, created = GroupTierUnlock.objects.get_or_create(
+                        group=group, threshold=threshold,
+                        defaults={'tier_name': name, 'prize': str(tier.get('prize', ''))[:160]},
+                    )
+                    if created:
+                        unlocked_group_tiers.append((group, unlock))
     if notify:
         create_notification(profile=target, title=f'{amount:+d} XP', body=str(reason)[:300], kind='penalty' if amount < 0 else 'xp', url='/')
     if notify:
-        for group, unlock in locals().get('unlocked_group_tiers', []):
-            prize_text=f' Prize: {unlock.prize}.' if unlock.prize else ''
-            for member in group.members.filter(role='youth',programme_id=group.programme_id,user__is_active=True):
-                create_notification(profile=member,title=f'{group.name} unlocked {unlock.tier_name}!',body=f'Your group reached {unlock.threshold:,} XP.{prize_text}',kind='reward',url='/rewards')
-    if notify and amount > 0 and target.programme_id:
-        programme = target.programme
+        for group, unlock in unlocked_group_tiers:
+            prize_text = f' Prize: {unlock.prize}.' if unlock.prize else ''
+            for member in group.members.filter(role='youth', user__is_active=True, user__programme_memberships__programme=programme, user__programme_memberships__status='active').distinct():
+                create_notification(profile=member, title=f'{group.name} unlocked {unlock.tier_name}!', body=f'Your group reached {unlock.threshold:,} XP.{prize_text}', kind='reward', url='/rewards')
+    if notify and amount > 0:
         milestones = [m for m in (programme.milestones if isinstance(programme.milestones, list) else []) if isinstance(m, dict)]
-        # Crossing a milestone is an idempotent achievement event. A matching reward
-        # can be assigned once, and the badge/notification can never be duplicated.
         for milestone in sorted(milestones, key=lambda x: int(x.get('xp', 0) or 0)):
             threshold = int(milestone.get('xp', 0) or 0)
-            if not (old_level >= 0 and target.lifetime_xp >= threshold and (target.lifetime_xp - amount) < threshold):
+            if not (progress.lifetime_xp >= threshold and old_lifetime_xp < threshold):
                 continue
             tier = str(milestone.get('tier', f'Milestone {threshold}')).strip()[:100]
-            badge, _ = Badge.objects.get_or_create(name=f'{programme.id}:{tier}', defaults={'description':f'{tier} achievement at {threshold} XP','icon':'trophy','color_token':'accent'})
+            badge, _ = Badge.objects.get_or_create(name=f'{programme.id}:{tier}', defaults={'programme': programme, 'description': f'{tier} achievement at {threshold} XP', 'icon': 'trophy', 'color_token': 'accent'})
             ProfileBadge.objects.get_or_create(profile=target, badge=badge)
             create_notification(profile=target, title=f'{tier} unlocked!', body=f'You reached {threshold:,} XP.', kind='achievement', url='/')
             reward_id = milestone.get('rewardId')
@@ -156,10 +210,9 @@ def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, not
                     )
                     if created:
                         create_notification(profile=target, title='Award unlocked!', body=f'{reward.name} is now available.', kind='reward', url='/rewards')
-    if notify and target.level > old_level:
-        create_notification(profile=target, title=f'Level {target.level} reached!', body='You have reached a new level in Youth Quest.', kind='level', url='/')
+    if notify and progress.level > old_level:
+        create_notification(profile=target, title=f'Level {progress.level} reached!', body='You have reached a new level.', kind='level', url='/')
     return tx, target
-
 
 
 def process_daily_login_reward(profile):
@@ -185,7 +238,7 @@ def process_daily_login_reward(profile):
             tz = timezone.get_current_timezone()
         today = timezone.localtime(timezone.now(), tz).date()
         login, created = DailyLogin.objects.get_or_create(
-            profile=locked, local_date=today, defaults={'programme': programme}
+            profile=locked, programme=programme, local_date=today
         )
         if not created:
             return {'awarded': False, 'streak': _login_streak(locked, programme, today), 'dailyXp': 0, 'bonusXp': 0}
@@ -197,7 +250,7 @@ def process_daily_login_reward(profile):
             daily_xp = 10
         daily_xp = max(0, min(daily_xp, 5000))
         if daily_xp:
-            award_xp(target=locked, actor=locked.user, amount=daily_xp, source='daily_login', reason='Daily login reward', notify=True)
+            award_xp(target=locked, actor=locked.user, amount=daily_xp, source='daily_login', reason='Daily login reward', notify=True, programme=programme)
         bonus_xp = 0
         milestones = config.get('milestones', []) if isinstance(config.get('milestones', []), list) else []
         for rule in milestones:
@@ -216,7 +269,7 @@ def process_daily_login_reward(profile):
             )
             if milestone_created:
                 award_xp(target=locked, actor=locked.user, amount=bonus, source='login_streak',
-                         reason=f'{threshold}-day login streak bonus', notify=True)
+                         reason=f'{threshold}-day login streak bonus', notify=True, programme=programme)
                 bonus_xp += bonus
         return {'awarded': bool(daily_xp or bonus_xp), 'streak': streak, 'dailyXp': daily_xp, 'bonusXp': bonus_xp}
 
@@ -310,8 +363,13 @@ def _resolve_attendance_days(profile, programme, on_date, history, groups):
         person_days = _clean_attendance_days(person_change.days)
         if person_days is not None:
             return person_days
-    elif profile.attendance_days is not None:
-        return _clean_attendance_days(profile.attendance_days) or []
+    else:
+        progress = ProgrammeMemberProgress.objects.filter(profile=profile, programme=programme).first()
+        person_days = progress.attendance_days if progress and progress.attendance_days is not None else (
+            profile.attendance_days if profile.programme_id == programme.id else None
+        )
+        if person_days is not None:
+            return _clean_attendance_days(person_days) or []
 
     group_days = set()
     has_group_override = False
@@ -385,7 +443,7 @@ def scheduled_attendance_streak(profile, programme=None, moment=None):
     today = programme_local_date(programme, moment or timezone.now())
     history, groups = _attendance_schedule_history(profile, programme)
     attended = set(Attendance.objects.filter(
-        participant=profile, session__programme=programme, attendance_date__lte=today
+        participant=profile, programme=programme, attendance_date__lte=today
     ).values_list('attendance_date', flat=True))
     cursor = today
     streak = 0

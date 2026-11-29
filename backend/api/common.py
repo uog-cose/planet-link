@@ -25,7 +25,7 @@ from core.services import award_xp, attendance_streak_multiplier, scheduled_atte
 from core.models import (
     Attendance, AttendanceSession, AttendanceScheduleChange, AuditLog, Challenge, DrawingSubmission,
     Badge, Group, MapEvent, Notification, Profile, ProfileBadge, ProfileSkill, Programme, ProgrammeMembership,
-    RefreshToken, Reward, RewardAssignment, ScratchClaim, Skill, SkillMilestone, XPTransaction, EventCheckIn, PasswordResetQr, PointsQrToken, GameAssignment, GameAttempt, PointAwardRequest, PublicPointRequest, PushSubscription, SkillAssignment, RewardFulfillment, NotificationSound, DailyLogin, LoginStreakAward, GroupMembership, GroupXPContribution, GroupScoringPolicyHistory,
+    RefreshToken, Reward, RewardAssignment, ScratchClaim, Skill, SkillMilestone, XPTransaction, EventCheckIn, PasswordResetQr, PointsQrToken, GameAssignment, GameAttempt, PointAwardRequest, PublicPointRequest, PushSubscription, SkillAssignment, RewardFulfillment, NotificationSound, DailyLogin, LoginStreakAward, GroupMembership, GroupXPContribution, GroupScoringPolicyHistory, ProgrammeMemberProgress,
 )
 
 REFRESH_COOKIE = "yq_refresh"
@@ -48,10 +48,11 @@ def set_refresh_cookie(response, raw, persistent=True):
     response.set_cookie(REFRESH_COOKIE, raw, **kwargs)
     return response
 
-def current_attendance_streak(profile):
-    if not profile or not profile.programme_id:
+def current_attendance_streak(profile, programme=None):
+    programme = programme or (profile.programme if profile and profile.programme_id else None)
+    if not profile or not programme:
         return 0
-    return scheduled_attendance_streak(profile, profile.programme)
+    return scheduled_attendance_streak(profile, programme)
 
 
 def needs_attention_for(profile, programme):
@@ -62,7 +63,7 @@ def needs_attention_for(profile, programme):
     reasons=[]
     attendance_cutoff=now-timedelta(days=max(1,int(programme.attendance_attention_days or 7)))
     points_cutoff=now-timedelta(days=max(1,int(programme.points_attention_days or 7)))
-    last_att=profile.attendances.filter(session__programme=programme).order_by('-attended_at').values_list('attended_at',flat=True).first()
+    last_att=profile.attendances.filter(programme=programme).order_by('-attended_at').values_list('attended_at',flat=True).first()
     last_points=profile.xp_transactions.filter(programme=programme,amount__gt=0).exclude(source='attendance').order_by('-created_at').values_list('created_at',flat=True).first()
     if not last_att or last_att < attendance_cutoff:
         reasons.append('attendance')
@@ -70,8 +71,10 @@ def needs_attention_for(profile, programme):
         reasons.append('points')
     return reasons
 
-def milestone_color(profile):
-    xp=profile.lifetime_xp; programme=profile.programme if profile and profile.programme_id else None
+def milestone_color(profile, programme=None):
+    programme = programme or (profile.programme if profile and profile.programme_id else None)
+    progress = ProgrammeMemberProgress.objects.filter(profile=profile, programme=programme).first() if profile and programme else None
+    xp = progress.lifetime_xp if progress else (0 if programme else profile.lifetime_xp)
     milestones=[x for x in (programme.milestones if programme and isinstance(programme.milestones,list) else []) if isinstance(x,dict)]
     reached=sorted([x for x in milestones if xp >= int(x.get('xp',0) or 0)], key=lambda x:int(x.get('xp',0) or 0))
     return str(reached[-1].get('color','#6f778d')) if reached else '#6f778d'
@@ -90,30 +93,66 @@ def user_can_access_programme(user, programme):
     profile = getattr(user, 'profile', None)
     if profile and profile.role == 'admin':
         return True
-    if ProgrammeMembership.objects.filter(user=user, programme=programme).exists():
-        return True
+    membership = ProgrammeMembership.objects.filter(user=user, programme=programme).first()
+    if membership is not None:
+        return membership.status == 'active'
+    # Compatibility only for genuinely legacy accounts with no membership rows.
+    if ProgrammeMembership.objects.filter(user=user).exists():
+        return False
     return getattr(profile, 'programme_id', None) == programme.id
+
+def profiles_in_programme(programme, *, include_inactive=False):
+    """Youth profiles with an active programme membership."""
+    if not programme:
+        return Profile.objects.none()
+    legacy_memberships = ProgrammeMembership.objects.filter(user_id=models.OuterRef('user_id'))
+    queryset = Profile.objects.filter(role='youth')
+    if not include_inactive:
+        queryset = queryset.filter(user__is_active=True)
+    return queryset.filter(
+        models.Q(user__programme_memberships__programme=programme, user__programme_memberships__status='active') |
+        (models.Q(programme=programme) & ~models.Exists(legacy_memberships))
+    ).distinct()
+
+def profile_has_active_membership(profile, programme):
+    if not profile or not programme:
+        return False
+    membership = ProgrammeMembership.objects.filter(user_id=profile.user_id, programme=programme).first()
+    if membership is not None:
+        return membership.status == 'active'
+    return profile.programme_id == programme.id and not ProgrammeMembership.objects.filter(user_id=profile.user_id).exists()
 
 def active_programme_for(profile=None):
     if not profile:
         return None
     programme = profile.programme if profile.programme_id else None
     if programme and programme.active and programme.status == 'active':
+        membership = ProgrammeMembership.objects.filter(
+            user_id=profile.user_id, programme=programme,
+        ).first()
+        if membership is not None and membership.status == 'active':
+            return programme
+        if membership is None and not ProgrammeMembership.objects.filter(user_id=profile.user_id).exists():
+            return programme
+    if profile.role == 'admin':
+        programme = Programme.objects.filter(active=True, status='active').order_by('name', 'id').first()
+        if not programme:
+            return None
+        if profile.programme_id != programme.id:
+            Profile.objects.filter(pk=profile.pk).update(programme=programme)
+            profile.programme = programme
+        ProgrammeMembership.objects.get_or_create(user_id=profile.user_id, programme=programme)
         return programme
-    if profile.role != 'admin':
-        return None
     programme = Programme.objects.filter(
-        active=True, status='active'
+        memberships__user_id=profile.user_id, memberships__status='active',
+        active=True, status='active',
     ).order_by('name', 'id').first()
-    if not programme:
-        return None
-    if profile.programme_id != programme.id:
-        Profile.objects.filter(pk=profile.pk).update(programme=programme)
-        profile.programme = programme
-    ProgrammeMembership.objects.get_or_create(
-        user_id=profile.user_id, programme=programme
-    )
-    return programme
+    if programme:
+        if profile.programme_id != programme.id:
+            Profile.objects.filter(pk=profile.pk).update(programme=programme)
+            profile.programme = programme
+        return programme
+    return None
 
 def token_hash(raw):
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -202,9 +241,10 @@ def require_role(request, roles):
     profile = profile_for(request)
     return profile if profile and profile.role in roles else None
 
-def milestone_tier(profile):
-    xp=profile.lifetime_xp
-    programme=profile.programme if profile and profile.programme_id else None
+def milestone_tier(profile, programme=None):
+    programme = programme or (profile.programme if profile and profile.programme_id else None)
+    progress = ProgrammeMemberProgress.objects.filter(profile=profile, programme=programme).first() if profile and programme else None
+    xp = progress.lifetime_xp if progress else (0 if programme else profile.lifetime_xp)
     milestones=[x for x in (programme.milestones if programme and isinstance(programme.milestones,list) else []) if isinstance(x,dict) and str(x.get('tier','')).strip()]
     reached=sorted([x for x in milestones if xp >= int(x.get('xp',0) or 0)], key=lambda x:int(x.get('xp',0) or 0))
     return str(reached[-1].get('tier','grey')) if reached else 'grey'

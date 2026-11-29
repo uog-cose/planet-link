@@ -72,13 +72,42 @@ class Programme(models.Model):
     updated_at=models.DateTimeField(auto_now=True)
 
 class ProgrammeMembership(models.Model):
+    STATUS_CHOICES=[('active','Active'),('archived','Archived')]
     user=models.ForeignKey(User,on_delete=models.CASCADE,related_name='programme_memberships')
     programme=models.ForeignKey(Programme,on_delete=models.CASCADE,related_name='memberships')
+    status=models.CharField(max_length=12,choices=STATUS_CHOICES,default='active')
+    archived_at=models.DateTimeField(null=True,blank=True)
+    assigned_by=models.ForeignKey(User,on_delete=models.SET_NULL,null=True,blank=True,related_name='programme_memberships_assigned')
+    changed_by=models.ForeignKey(User,on_delete=models.SET_NULL,null=True,blank=True,related_name='programme_memberships_changed')
+    reason=models.CharField(max_length=240,blank=True)
     created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints=[models.UniqueConstraint(fields=['user','programme'],name='unique_user_programme_membership')]
-        indexes=[models.Index(fields=['user','programme'])]
+        indexes=[models.Index(fields=['user','programme'],name='core_progra_user_id_4b0f0e_idx'),models.Index(fields=['programme','status'],name='core_pm_prog_status_idx')]
+
+
+class ProgrammeMemberProgress(models.Model):
+    """Mutable progress for one profile within one programme instance.
+
+    Profile retains legacy aggregate fields during migration. Programme-aware
+    services must use this row to avoid sharing XP, streaks or schedules.
+    """
+    profile=models.ForeignKey(Profile,on_delete=models.CASCADE,related_name='programme_progress')
+    programme=models.ForeignKey(Programme,on_delete=models.CASCADE,related_name='member_progress')
+    current_xp=models.IntegerField(default=0)
+    lifetime_xp=models.IntegerField(default=0)
+    group_xp=models.IntegerField(default=0)
+    level=models.PositiveIntegerField(default=1)
+    streak=models.PositiveIntegerField(default=0)
+    attendance_days=models.JSONField(null=True,blank=True,default=None)
+    created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=['profile','programme'],name='unique_profile_programme_progress')]
+        indexes=[models.Index(fields=['programme','current_xp'],name='core_pmp_prog_xp_idx'),models.Index(fields=['profile','programme'],name='core_pmp_profile_prog_idx')]
 
 
 class Group(models.Model):
@@ -195,6 +224,7 @@ class XPTransaction(models.Model):
 
 class Badge(models.Model):
     name=models.CharField(max_length=100); description=models.CharField(max_length=200)
+    programme=models.ForeignKey(Programme,on_delete=models.CASCADE,null=True,blank=True,related_name='badges')
     icon=models.CharField(max_length=40,default='sparkles'); color_token=models.CharField(max_length=40,default='accent')
 class ProfileBadge(models.Model):
     profile=models.ForeignKey(Profile,on_delete=models.CASCADE); badge=models.ForeignKey(Badge,on_delete=models.CASCADE); awarded_at=models.DateTimeField(auto_now_add=True)
@@ -314,8 +344,23 @@ class AttendanceSession(models.Model):
     active=models.BooleanField(default=True)
     created_at=models.DateTimeField(auto_now_add=True)
 class Attendance(models.Model):
-    session=models.ForeignKey(AttendanceSession,on_delete=models.CASCADE); participant=models.ForeignKey(Profile,on_delete=models.CASCADE,related_name='attendances'); attended_at=models.DateTimeField(auto_now_add=True); attendance_date=models.DateField(default=timezone.localdate)
-    class Meta: constraints=[models.UniqueConstraint(fields=['session','participant'],name='unique_attendance_scan'),models.UniqueConstraint(fields=['participant','attendance_date'],name='unique_daily_attendance')]
+    session=models.ForeignKey(AttendanceSession,on_delete=models.CASCADE)
+    participant=models.ForeignKey(Profile,on_delete=models.CASCADE,related_name='attendances')
+    programme=models.ForeignKey(Programme,on_delete=models.CASCADE,related_name='attendance_records')
+    attended_at=models.DateTimeField(auto_now_add=True)
+    attendance_date=models.DateField(default=timezone.localdate)
+    class Meta:
+        constraints=[
+            models.UniqueConstraint(fields=['session','participant'],name='unique_attendance_scan'),
+            models.UniqueConstraint(fields=['participant','programme','attendance_date'],name='unique_daily_attendance_per_programme'),
+        ]
+
+    def save(self, *args, **kwargs):
+        # Backwards compatibility for trusted internal callers while every
+        # attendance creation path is migrated to pass programme explicitly.
+        if self.programme_id is None and self.session_id:
+            self.programme_id = self.session.programme_id
+        super().save(*args, **kwargs)
 
 class DailyLogin(models.Model):
     profile=models.ForeignKey(Profile,on_delete=models.CASCADE,related_name='daily_logins')
@@ -323,7 +368,7 @@ class DailyLogin(models.Model):
     local_date=models.DateField()
     created_at=models.DateTimeField(auto_now_add=True)
     class Meta:
-        constraints=[models.UniqueConstraint(fields=['profile','local_date'],name='unique_profile_daily_login')]
+        constraints=[models.UniqueConstraint(fields=['profile','programme','local_date'],name='unique_profile_programme_daily_login')]
         indexes=[models.Index(fields=['profile','local_date'],name='core_daily_profile_date_idx')]
 
 class LoginStreakAward(models.Model):
@@ -476,6 +521,7 @@ class GameAttempt(models.Model):
 class PublicPointRequest(models.Model):
     STATUS_CHOICES=[('pending','Pending'),('approved','Approved'),('rejected','Rejected')]
     target=models.ForeignKey(Profile,on_delete=models.CASCADE,related_name='public_point_requests')
+    programme=models.ForeignKey('Programme',on_delete=models.SET_NULL,null=True,blank=True,related_name='public_point_requests')
     name=models.CharField(max_length=80)
     organisation=models.CharField(max_length=1000,blank=True)
     comment=models.TextField(max_length=500,blank=True)
@@ -491,6 +537,7 @@ class PublicPointRequest(models.Model):
 class PointAwardRequest(models.Model):
     STATUS_CHOICES=[('pending','Pending'),('approved','Approved'),('rejected','Rejected')]
     target=models.ForeignKey(Profile,on_delete=models.CASCADE,related_name='point_award_requests')
+    programme=models.ForeignKey('Programme',on_delete=models.SET_NULL,null=True,blank=True,related_name='point_award_requests')
     requested_by=models.ForeignKey(User,on_delete=models.PROTECT,related_name='point_award_requests')
     amount=models.PositiveIntegerField()
     reason=models.CharField(max_length=240)

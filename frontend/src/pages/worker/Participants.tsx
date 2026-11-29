@@ -100,6 +100,8 @@ export function Participants() {
               <div className="muted">
                 {p.xp} XP · {t(p.milestoneTier as any)}
               </div>
+              <small className="muted">Programmes: {(p.programmes || []).map((programme: any) => `${programme.programmeName} (${programme.status})`).join(", ") || "None"}</small>
+              {!p.canEdit && <small className="muted">Read-only outside your assigned programme.</small>}
             </div>
             <div className="avatar-choice-grid">
               {avatars.map((a) => (
@@ -108,7 +110,7 @@ export function Participants() {
                   className={`avatar-choice ${p.avatar === a && !p.avatarImageUrl ? "selected" : ""}`}
                   key={a}
                   onClick={() => save(p.id, a)}
-                  disabled={busy === p.id || fileBusy === p.id}
+                  disabled={!p.canEdit || busy === p.id || fileBusy === p.id}
                 >
                   <MilestoneAvatar
                     avatar={a}
@@ -123,7 +125,7 @@ export function Participants() {
                 type="button"
                 className="avatar-choice upload-avatar-button"
                 onClick={() => inputRefs.current[p.id]?.click()}
-                disabled={fileBusy === p.id || busy === p.id}
+                disabled={!p.canEdit || fileBusy === p.id || busy === p.id}
               >
                 <Upload size={18} />
                 <span>{fileBusy === p.id ? "Uploading…" : "Upload"}</span>

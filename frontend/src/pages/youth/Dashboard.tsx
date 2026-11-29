@@ -212,7 +212,17 @@ export function YouthDashboard() {
     ),
   );
   const rewardAvailable = Boolean(data.rewardAvailable);
-  const event = data.currentEvent || data.nextEvent || data.lastEvent;
+  // Young people see the current event, or the next upcoming event.
+  // Other future events remain visible as informational grey pins.
+  const event = data.currentEvent || data.nextEvent || null;
+  const selectedEventId = event?.id;
+  const mapEvents = (data.events || [])
+    .filter((x: any) => !["ended", "cancelled"].includes(String(x.status || "").toLowerCase()))
+    .filter((x: any) => !x.endAt || Date.parse(x.endAt) > Date.now())
+    .map((x: any) => ({
+      ...x,
+      future: x.status === "scheduled" && x.id !== selectedEventId,
+    }));
   const firstName =
     String(data.profile?.gamertag || "")
       .trim()
@@ -712,7 +722,7 @@ export function YouthDashboard() {
               )}
               <EventMap
                 value={event}
-                events={data.events || []}
+                events={mapEvents}
                 onDirections={() =>
                   event.directionsUrl &&
                   window.open(

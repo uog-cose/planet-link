@@ -1,6 +1,6 @@
 from .common import *
 from core.models import EventCheckIn
-from core.services import event_attendance_streak, recalculate_event_attendance_streaks
+from core.services import event_attendance_streak, recalculate_event_attendance_streaks, programme_progress_for
 
 
 @require_http_methods(["POST"])
@@ -65,25 +65,29 @@ def attendance_scan(request):
         session.save(update_fields=["active"])
         return ok({"detail": "This attendance QR has expired. Ask your youth worker to generate a new one."}, 400)
 
-    from core.services import effective_attendance_days, scheduled_attendance_streak
+    from core.services import effective_attendance_days, scheduled_attendance_streak, programme_progress_for
     allowed_days = effective_attendance_days(profile, programme)
     if today.weekday() not in allowed_days:
         return ok({"detail": "Today is not one of your scheduled attendance days. Ask your youth worker if your schedule needs updating."}, 403)
 
     with transaction.atomic():
         profile = Profile.objects.select_for_update().select_related("programme", "user").get(pk=profile.pk)
-        existing = Attendance.objects.filter(participant=profile, attendance_date=today).first()
+        existing = Attendance.objects.filter(participant=profile, programme=programme, attendance_date=today).first()
         if existing:
             return ok({"ok": True, "awarded": 0, "streak": scheduled_attendance_streak(profile, programme, now), "alreadyRecorded": True, "alreadyRewardedToday": True, "detail": "Your attendance for today is already recorded."})
-        Attendance.objects.create(session=session, participant=profile, attendance_date=today)
+        Attendance.objects.create(session=session, participant=profile, programme=programme, attendance_date=today)
         streak = scheduled_attendance_streak(profile, programme, now)
         multiplier = attendance_streak_multiplier(programme, streak)
         base = max(0, int(programme.attendance_points or 0))
         awarded = int(round(base * multiplier)) if base else 0
-        profile.streak = streak
-        profile.save(update_fields=["streak"])
+        progress = programme_progress_for(profile, programme, lock=True)
+        progress.streak = streak
+        progress.save(update_fields=["streak", "updated_at"])
+        if profile.programme_id == programme.id:
+            profile.streak = streak
+            profile.save(update_fields=["streak", "updated_at"])
         if awarded:
-            award_xp(target=profile, actor=session.created_by, amount=awarded, source="attendance", reason=f"Scheduled attendance — {streak} assigned attendance days ({multiplier:g}x)", notify=False)
+            award_xp(target=profile, actor=session.created_by, amount=awarded, source="attendance", reason=f"Scheduled attendance — {streak} assigned attendance days ({multiplier:g}x)", notify=False, programme=programme)
         AuditLog.objects.create(actor=session.created_by, programme=programme, action="scheduled_qr_attendance_recorded", target=str(profile.id), detail={"attendanceDate": today.isoformat(), "days": allowed_days, "streak": streak, "multiplier": multiplier, "amount": awarded})
 
     create_notification(profile=profile, title=(f"Attendance +{awarded} XP" if awarded else "Attendance recorded"), body=f"Your scheduled attendance has been recorded. Current streak: {streak}.", kind="attendance", url="/")
@@ -93,7 +97,7 @@ def attendance_scan(request):
 @require_http_methods(["GET", "POST"])
 def attendance_schedule(request):
     """Admin-managed attendance day hierarchy and explicit overrides."""
-    actor = require_role(request, ["admin"])
+    actor = require_role(request, ["admin", "worker"])
     if not actor:
         return ok({"detail": "Forbidden"}, 403)
     programme = active_programme_for(actor)
@@ -101,18 +105,55 @@ def attendance_schedule(request):
         return ok({"detail": "No active programme"}, 400)
     if request.method == "GET":
         from core.models import Group
-        groups = Group.objects.filter(programme=programme).order_by("name")
-        people = Profile.objects.filter(programme=programme, role="youth", user__is_active=True).order_by("gamertag")
+        from core.services import effective_attendance_days, programme_progress_for
+
+        groups = list(Group.objects.filter(programme=programme).order_by("name"))
+        people = list(
+            profiles_in_programme(programme)
+            .filter(role="youth")
+            .select_related("user")
+            .prefetch_related("groups")
+            .order_by("gamertag", "id")
+        )
+        programme_days = (programme.attendance_config or {}).get(
+            "default_days", [0, 1, 2, 3, 4, 5, 6]
+        )
+
         return ok({
-            "programme": {"defaultDays": (programme.attendance_config or {}).get("default_days", [])},
-            "groups": [{"id": g.id, "name": g.name, "attendanceDays": g.attendance_days} for g in groups],
-            "people": [{"id": p.id, "gamertag": p.gamertag, "attendanceDays": p.attendance_days} for p in people],
+            "programme": {"defaultDays": programme_days},
+            "groups": [{
+                "id": group.id,
+                "name": group.name,
+                "attendanceDays": group.attendance_days,
+                "effectiveDays": (
+                    group.attendance_days
+                    if group.attendance_days is not None
+                    else programme_days
+                ),
+                "inherits": group.attendance_days is None,
+            } for group in groups],
+            "people": [{
+                "id": person.id,
+                "gamertag": person.gamertag,
+                "attendanceDays": programme_progress_for(
+                    person, programme
+                ).attendance_days,
+                "effectiveDays": effective_attendance_days(person, programme),
+                "groups": list(
+                    person.groups.filter(programme=programme)
+                    .values_list("name", flat=True)
+                ),
+                "isActive": person.user.is_active,
+                "inherits": programme_progress_for(
+                    person, programme
+                ).attendance_days is None,
+            } for person in people],
             "weekdayOptions": [{"value": i, "label": label} for i, label in enumerate(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])],
         })
     body = parse_json(request) or {}
     if body.get("action") == "restore":
         try:
-            participant = Profile.objects.get(pk=int(body.get("profileId")), programme=programme, role="youth")
+            participant = profiles_in_programme(programme).get(pk=int(body.get("profileId")))
             restore_date = timezone.datetime.fromisoformat(str(body.get("date"))).date()
         except (TypeError, ValueError, Profile.DoesNotExist):
             return ok({"detail": "Select a valid young person and attendance date."}, 400)
@@ -122,17 +163,21 @@ def attendance_schedule(request):
         today = programme_local_date(programme, timezone.now())
         if restore_date > today:
             return ok({"detail": "Attendance cannot be restored for a future date."}, 400)
-        from core.services import effective_attendance_days, scheduled_attendance_streak
+        from core.services import effective_attendance_days, scheduled_attendance_streak, programme_progress_for
         if restore_date.weekday() not in effective_attendance_days(participant, programme, on_date=restore_date):
             return ok({"detail": "That date was not an assigned attendance day."}, 400)
         with transaction.atomic():
-            if Attendance.objects.filter(participant=participant, attendance_date=restore_date).exists():
+            if Attendance.objects.filter(participant=participant, programme=programme, attendance_date=restore_date).exists():
                 return ok({"detail": "Attendance is already recorded for that date."}, 409)
             correction_session = AttendanceSession.objects.create(programme=programme, event=None, created_by=request.user, token=secrets.token_urlsafe(32), expires_at=timezone.now(), active=False)
-            Attendance.objects.create(session=correction_session, participant=participant, attendance_date=restore_date)
+            Attendance.objects.create(session=correction_session, participant=participant, programme=programme, attendance_date=restore_date)
             streak = scheduled_attendance_streak(participant, programme)
-            participant.streak = streak
-            participant.save(update_fields=["streak"])
+            progress = programme_progress_for(participant, programme, lock=True)
+            progress.streak = streak
+            progress.save(update_fields=["streak", "updated_at"])
+            if participant.programme_id == programme.id:
+                participant.streak = streak
+                participant.save(update_fields=["streak", "updated_at"])
             AuditLog.objects.create(actor=request.user, programme=programme, action="scheduled_attendance_restored", target=str(participant.id), detail={"date": restore_date.isoformat(), "reason": reason, "streak": streak, "xpAwarded": 0})
         return ok({"ok": True, "streak": streak, "xpAwarded": 0})
     raw_days = body.get("days")
@@ -169,14 +214,18 @@ def attendance_schedule(request):
         target_id = target.id
     elif target_type == "person":
         try:
-            target = Profile.objects.get(pk=int(body.get("targetId")), programme=programme, role="youth")
+            target = profiles_in_programme(programme).get(pk=int(body.get("targetId")))
         except (TypeError, ValueError, Profile.DoesNotExist):
             return ok({"detail": "Young person not found in this programme."}, 404)
         next_days = days if override else None
-        if target.attendance_days != next_days:
-            record_attendance_schedule_change(programme, "person", next_days, actor=request.user, profile=target, previous_days=target.attendance_days)
-            target.attendance_days = next_days
-            target.save(update_fields=["attendance_days"])
+        progress = programme_progress_for(target, programme)
+        if progress.attendance_days != next_days:
+            record_attendance_schedule_change(programme, "person", next_days, actor=request.user, profile=target, previous_days=progress.attendance_days)
+            progress.attendance_days = next_days
+            progress.save(update_fields=["attendance_days", "updated_at"])
+            if target.programme_id == programme.id:
+                target.attendance_days = next_days
+                target.save(update_fields=["attendance_days", "updated_at"])
         target_id = target.id
     else:
         return ok({"detail": "Target type must be programme, group or person."}, 400)
@@ -199,7 +248,7 @@ def event_attendance(request):
             event = MapEvent.objects.get(pk=int(request.GET.get("eventId", "")), programme=programme)
         except (TypeError, ValueError, MapEvent.DoesNotExist):
             return ok({"detail": "Event not found"}, 404)
-        youth = Profile.objects.filter(programme=programme, role="youth").select_related("user").order_by("gamertag")
+        youth = profiles_in_programme(programme).select_related("user").order_by("gamertag")
         checkins = {row.participant_id: row for row in EventCheckIn.objects.filter(event=event, voided_at__isnull=True).select_related("verified_by", "corrected_by")}
         return ok({"eventId": event.id, "eventTitle": event.title, "eventStatus": event_payload(event, include_map=False)["status"], "canRestore": actor.role == "admin", "attendance": [{
             "profileId": person.id, "gamertag": person.gamertag,
@@ -220,7 +269,7 @@ def event_attendance(request):
         return ok({"detail": "Enter a reason of at least 8 characters for the audit record."}, 400)
     try:
         event = MapEvent.objects.get(pk=int(body.get("eventId")), programme=programme)
-        participant = Profile.objects.get(pk=int(body.get("profileId")), programme=programme, role="youth")
+        participant = profiles_in_programme(programme).get(pk=int(body.get("profileId")))
     except (TypeError, ValueError, MapEvent.DoesNotExist, Profile.DoesNotExist):
         return ok({"detail": "Select a valid event and young person in this programme."}, 404)
     if event.status == "cancelled":
@@ -254,8 +303,8 @@ def event_attendance(request):
         checkin.refresh_from_db()
         checkin.multiplier = multiplier
         checkin.save(update_fields=["multiplier"])
-        participant.streak = streak
-        participant.save(update_fields=["streak"])
+        # Event-map check-in streaks are retained only as event-history metadata;
+        # the programme attendance streak is driven exclusively by QR attendance.
         AuditLog.objects.create(
             actor=request.user, programme=programme, action="event_attendance_streak_restored",
             target=str(participant.id), detail={"eventId": event.id, "checkInId": checkin.id, "reason": reason, "streak": streak, "xpAwarded": 0},

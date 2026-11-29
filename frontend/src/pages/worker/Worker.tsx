@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
-import { Button, Card, Pill } from "../../components/ui";
+import { Button, Card } from "../../components/ui";
 import {
   CheckCircle2,
   MapPinned,
@@ -147,13 +147,6 @@ export function Worker() {
           icon={AlertTriangle}
           className="worker-attention-card tone-sun"
         >
-          <div className="section-head">
-            <div>
-              <span className="eyebrow">NEEDS A LOOK</span>
-              <h3>Follow-up queue</h3>
-            </div>
-            <Pill>{attention.length}</Pill>
-          </div>
           {attention.length ? (
             attention.slice(0, 6).map((x: any) => (
               <div className="worker-list-row" key={x.id}>
@@ -282,13 +275,6 @@ export function Worker() {
           icon={Users}
           className="worker-people-card tone-aqua"
         >
-          <div className="section-head">
-            <div>
-              <span className="eyebrow">PLAYER PROGRESS</span>
-              <h3>Young people at a glance</h3>
-            </div>
-            <Users size={22} />
-          </div>
           <div className="worker-progress-table">
             {people.slice(0, 10).map((x: any) => (
               <div className="worker-list-row" key={x.id}>
@@ -314,13 +300,6 @@ export function Worker() {
           icon={Trophy}
           className="worker-activity-card tone-lilac"
         >
-          <div className="section-head">
-            <div>
-              <span className="eyebrow">RECENT MOVEMENT</span>
-              <h3>Latest XP activity</h3>
-            </div>
-            <Trophy size={22} />
-          </div>
           {recent.length ? (
             recent.map((x: any, i: number) => (
               <div className="worker-list-row" key={i}>

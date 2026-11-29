@@ -97,16 +97,6 @@ export function Admin() {
         icon={AlertTriangle}
         className="admin-attention-panel tone-sun"
       >
-        <div className="section-head">
-          <div>
-            <span className="eyebrow">OPERATIONS</span>
-            <h3>What needs attention</h3>
-            <p className="muted">
-              A live view of work waiting for an admin decision.
-            </p>
-          </div>
-          <AlertTriangle size={23} />
-        </div>
         <div className="attention-grid">
           {[
             ["Deletion requests", d.needsAttention?.deletionRequests || 0],
@@ -129,17 +119,6 @@ export function Admin() {
           icon={Users}
           className="admin-followup-card tone-aqua"
         >
-          <div className="section-head">
-            <div>
-              <span className="eyebrow">PLAYER FOLLOW-UP</span>
-              <h3>People who may need a check-in</h3>
-              <p className="muted">
-                These flags come from the configured attendance and
-                recent-points windows.
-              </p>
-            </div>
-            <Users size={22} />
-          </div>
           {(Array.isArray(d.needsAttention?.players)
             ? d.needsAttention.players
             : []
@@ -175,13 +154,6 @@ export function Admin() {
             icon={Trash2}
             className="admin-deletion-card tone-lilac"
           >
-            <div className="section-head">
-              <div>
-                <span className="eyebrow">ACCOUNT REQUESTS</span>
-                <h3>Deletion requests</h3>
-              </div>
-              <Pill>{deletions.length} pending</Pill>
-            </div>
             {deletions.map((x) => (
               <div className="admin-review-row" key={x.id}>
                 <div>
@@ -232,14 +204,6 @@ export function Admin() {
           icon={MapPinned}
           className="admin-event-card admin-event-card-new tone-aqua"
         >
-          <div className="section-head">
-            <div>
-              <span className="eyebrow">EVENT SPACE</span>
-              <h3>{event.title}</h3>
-              <p className="muted">Visible to signed-in staff.</p>
-            </div>
-            <MapPinned size={23} />
-          </div>
           <EventMap
             value={event}
             events={d.events || []}

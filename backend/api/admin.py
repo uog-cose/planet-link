@@ -1,16 +1,20 @@
 from .common import *
-from django.db import IntegrityError, DatabaseError
+from django.db import IntegrityError, DatabaseError, transaction
+from django.db.models.deletion import ProtectedError
 from django.utils.dateparse import parse_datetime
 
 @require_http_methods(["GET", "POST", "PATCH"])
 def admin_instances(request):
-    actor = require_role(request, ["admin"])
+    actor = require_role(request, ["admin", "worker", "youth"])
     if not actor:
         return ok({"detail": "Forbidden"}, 403)
     if request.method == "GET":
-        memberships = Programme.objects.all().order_by('name', 'id')
         selected_programme = active_programme_for(actor)
         current_id = selected_programme.id if selected_programme else None
+        memberships = Programme.objects.all() if actor.role == "admin" else Programme.objects.filter(
+            memberships__user=request.user, memberships__status="active", active=True, status="active"
+        )
+        memberships = memberships.distinct().order_by('name', 'id')
         return ok({"items": [
             {"id": p.id, "name": p.name, "location": p.location, "active": p.active,
              "status": p.status, "publicEnabled": p.public_enabled, "current": p.id == current_id}
@@ -24,16 +28,35 @@ def admin_instances(request):
             programme = Programme.objects.get(pk=int(body.get("programmeId")), active=True, status="active")
         except (TypeError, ValueError, Programme.DoesNotExist):
             return ok({"detail": "Programme not found"}, 404)
-        # Record each explicit admin selection for auditability even though
-        # administrators have organisation-wide programme access.
-        ProgrammeMembership.objects.get_or_create(user=request.user, programme=programme)
-        actor.programme = programme
-        actor.save(update_fields=["programme"])
+        if actor.role != "admin" and not ProgrammeMembership.objects.filter(user=request.user, programme=programme, status="active").exists():
+            return ok({"detail": "You are not assigned to this programme"}, 403)
+        if actor.role == "admin":
+            ProgrammeMembership.objects.get_or_create(user=request.user, programme=programme)
+        if actor.role == "youth":
+            progress, _ = ProgrammeMemberProgress.objects.get_or_create(profile=actor, programme=programme)
+            actor.programme = programme
+            actor.current_xp = progress.current_xp
+            actor.lifetime_xp = progress.lifetime_xp
+            actor.group_xp = progress.group_xp
+            actor.level = progress.level
+            actor.streak = progress.streak
+            actor.attendance_days = progress.attendance_days
+            actor.save(update_fields=["programme", "current_xp", "lifetime_xp", "group_xp", "level", "streak", "attendance_days", "updated_at"])
+        else:
+            actor.programme = programme
+            actor.save(update_fields=["programme", "updated_at"])
         try:
             AuditLog.objects.create(actor=request.user, programme=programme, action="programme_switched", target=str(programme.id), detail={"name": programme.name})
         except DatabaseError:
             pass
-        return ok({"ok": True, "currentId": programme.id, "name": programme.name})
+        login_reward = None
+        if actor.role == "youth":
+            from core.services import process_daily_login_reward
+            login_reward = process_daily_login_reward(actor)
+        return ok({"ok": True, "currentId": programme.id, "name": programme.name, "loginReward": login_reward})
+
+    if actor.role != "admin":
+        return ok({"detail": "Only administrators can manage programme instances"}, 403)
 
     if action == "archive":
         try:
@@ -79,10 +102,27 @@ def admin_instances(request):
         name = programme.name
         programme_id = programme.id
         try:
-            AuditLog.objects.create(actor=request.user, programme=programme, action="programme_deleted", target=str(programme_id), detail={"name": name})
+            with transaction.atomic():
+                programme = Programme.objects.select_for_update().get(pk=programme_id)
+                AuditLog.objects.create(
+                    actor=request.user,
+                    programme=programme,
+                    action="programme_deleted",
+                    target=str(programme_id),
+                    detail={"name": name},
+                )
+                EventCheckIn.objects.filter(event__programme=programme).delete()
+                AttendanceSession.objects.filter(programme=programme).delete()
+                GameAttempt.objects.filter(game__programme=programme).delete()
+                DrawingSubmission.objects.filter(game__programme=programme).delete()
+                GroupXPContribution.objects.filter(group__programme=programme).delete()
+                programme.delete()
+        except ProtectedError:
+            return ok({"detail": "This instance still has protected records and could not be deleted. Archive it instead."}, 409)
+        except Programme.DoesNotExist:
+            return ok({"detail": "Programme not found"}, 404)
         except DatabaseError:
-            pass
-        programme.delete()
+            return ok({"detail": "The instance has database dependencies that could not be safely removed. No data was deleted; archive the instance instead."}, 409)
         return ok({"ok": True, "deletedId": programme_id})
 
     name = str(body.get("name", "")).strip()[:120]
@@ -277,7 +317,7 @@ def admin_overview(request):
     now=timezone.now()
     upcoming=Challenge.objects.filter(programme=programme,active=True,start_at__gt=now).count()
     ending_soon=Challenge.objects.filter(programme=programme,active=True,end_at__gte=now,end_at__lte=now+timedelta(days=1)).count()
-    youth=Profile.objects.filter(role='youth',programme=programme,user__is_active=True).select_related('user')
+    youth=profiles_in_programme(programme).select_related('user')
     attention=[]
     for player in youth:
         reasons=needs_attention_for(player,programme)
@@ -288,9 +328,9 @@ def admin_overview(request):
                 exists=Notification.objects.filter(profile=p,kind='help',title=title,created_at__gte=now-timedelta(days=1)).exists()
                 if not exists:
                     create_notification(profile=p,title=title,body=f'Please check in on this young person: {reason_text}.',kind='help',url='/worker')
-            last_att=player.attendances.order_by('-attended_at').values_list('attended_at',flat=True).first()
-            last_points=player.xp_transactions.filter(amount__gt=0).exclude(source='attendance').order_by('-created_at').values_list('created_at',flat=True).first()
-            attention.append({'id':player.id,'gamertag':player.gamertag,'avatar':player.avatar,'streak':current_attendance_streak(player),'reasons':reasons,'lastAttendance':last_att,'lastPoints':last_points})
+            last_att=player.attendances.filter(programme=programme).order_by('-attended_at').values_list('attended_at',flat=True).first()
+            last_points=player.xp_transactions.filter(programme=programme,amount__gt=0).exclude(source='attendance').order_by('-created_at').values_list('created_at',flat=True).first()
+            attention.append({'id':player.id,'gamertag':player.gamertag,'avatar':player.avatar,'streak':current_attendance_streak(player,programme),'reasons':reasons,'lastAttendance':last_att,'lastPoints':last_points})
     attention_total=len(attention)
     attendance_flags=sum('attendance' in x['reasons'] for x in attention)
     points_flags=sum('points' in x['reasons'] for x in attention)
@@ -298,20 +338,21 @@ def admin_overview(request):
     analytics=[]
     for player in youth[:50]:
         completed=GameAttempt.objects.filter(profile=player,game__programme=programme,status='completed').count()
-        xp=XPTransaction.objects.filter(target=player,programme=programme).aggregate(total=models.Sum('amount')).get('total') or 0
-        analytics.append({'id':player.id,'gamertag':player.gamertag,'xp':xp,'gamesCompleted':completed,'streak':current_attendance_streak(player),'needsHelp':any(x['id']==player.id for x in attention)})
+        member_progress=ProgrammeMemberProgress.objects.filter(profile=player,programme=programme).first()
+        xp=member_progress.lifetime_xp if member_progress else 0
+        analytics.append({'id':player.id,'gamertag':player.gamertag,'xp':xp,'gamesCompleted':completed,'streak':current_attendance_streak(player,programme),'needsHelp':any(x['id']==player.id for x in attention)})
     analytics.sort(key=lambda x:(x['xp'],x['gamesCompleted']),reverse=True)
     registered_players=youth.count()
-    attendance_today=Attendance.objects.filter(session__programme=programme,attended_at__date=timezone.localdate()).count()
+    attendance_today=Attendance.objects.filter(programme=programme,attendance_date=programme_local_date(programme)).count()
     challenge_qs=Challenge.objects.filter(programme=programme)
     total_challenges_so_far=challenge_qs.filter(models.Q(start_at__isnull=True)|models.Q(start_at__lte=now)).count()
     active_challenges=challenge_qs.filter(active=True).filter(models.Q(start_at__isnull=True)|models.Q(start_at__lte=now)).filter(models.Q(end_at__isnull=True)|models.Q(end_at__gte=now)).count()
-    completed_challenges=GameAttempt.objects.filter(game__programme=programme,status='completed',profile__role='youth',profile__programme=programme).values('game_id').distinct().count()
+    completed_challenges=GameAttempt.objects.filter(game__programme=programme,status='completed',profile__in=profiles_in_programme(programme)).values('game_id').distinct().count()
     challenge_status={'total':total_challenges_so_far,'active':active_challenges,'completed':completed_challenges}
-    data={"programme":{"id":programme.id,"name":programme.name,"location":programme.location},"participants":registered_players,"collectiveXp":sum(g.xp for g in Group.objects.filter(programme=programme)),"groups":Group.objects.filter(programme=programme).count(),"activeChallenges":active_challenges,"attendanceToday":attendance_today,"attendanceRate":round((attendance_today/max(1,registered_players))*100,1),"attendanceRegistered":registered_players,"challengeStatus":challenge_status,"recentXp":list(XPTransaction.objects.filter(programme=programme, target__programme=programme).select_related("target").order_by("-created_at")[:8].values("amount","source","reason","created_at","target__gamertag")),"playerAnalytics":analytics,**event_summary(programme),"needsAttention":{"pendingAwards":PointAwardRequest.objects.filter(status='pending',target__programme=programme).count(),"upcomingGames":upcoming,"gamesEndingSoon":ending_soon,"players":[*attention],"total":attention_total,"attendanceFlags":attendance_flags,"pointsFlags":points_flags}}
+    data={"programme":{"id":programme.id,"name":programme.name,"location":programme.location},"participants":registered_players,"collectiveXp":sum(g.xp for g in Group.objects.filter(programme=programme)),"groups":Group.objects.filter(programme=programme).count(),"activeChallenges":active_challenges,"attendanceToday":attendance_today,"attendanceRate":round((attendance_today/max(1,registered_players))*100,1),"attendanceRegistered":registered_players,"challengeStatus":challenge_status,"recentXp":list(XPTransaction.objects.filter(programme=programme).select_related("target").order_by("-created_at")[:8].values("amount","source","reason","created_at","target__gamertag")),"playerAnalytics":analytics,**event_summary(programme),"needsAttention":{"pendingAwards":PointAwardRequest.objects.filter(status='pending',programme=programme).count(),"upcomingGames":upcoming,"gamesEndingSoon":ending_soon,"players":[*attention],"total":attention_total,"attendanceFlags":attendance_flags,"pointsFlags":points_flags}}
     if p.role=="admin":
-        data["needsAttention"]["deletionRequests"]=Profile.objects.filter(deletion_requested=True,programme=programme,user__is_active=True).count()
-        data.update({"audit":list(AuditLog.objects.select_related("actor").filter(programme=programme).order_by("-created_at")[:25].values("action","target","detail","created_at","actor__username")),"pendingAwards":PointAwardRequest.objects.filter(status="pending",target__programme=programme).count(),"publicPointRequests":PublicPointRequest.objects.filter(status="pending",target__programme=programme).count()})
+        data["needsAttention"]["deletionRequests"]=profiles_in_programme(programme).filter(deletion_requested=True).count()
+        data.update({"audit":list(AuditLog.objects.select_related("actor").filter(programme=programme).order_by("-created_at")[:25].values("action","target","detail","created_at","actor__username")),"pendingAwards":PointAwardRequest.objects.filter(status="pending",programme=programme).count(),"publicPointRequests":PublicPointRequest.objects.filter(status="pending",programme=programme).count()})
     return ok(data)
 
 @require_http_methods(["GET","POST","DELETE"])
@@ -424,19 +465,8 @@ def admin_config(request):
         if len({str(x.get('tier')).strip().lower() for x in milestones}) != len(milestones):
             return ok({'detail':'Milestone names must be unique'},400)
 
-        map_token = str(updates.get('public_map_token', programme.public_map_token or '')).strip()
-        if len(map_token) > 160:
-            return ok({'detail':'Map access code must be 160 characters or fewer'},400)
-        map_expiry = updates.get('public_map_token_expires_at', programme.public_map_token_expires_at)
-        if isinstance(map_expiry,str):
-            try:
-                map_expiry=parse_datetime(map_expiry)
-                if map_expiry is None: raise ValueError
-            except (ValueError,TypeError): return ok({'detail':'Invalid map access expiry date/time'},400)
-        if map_expiry and timezone.is_naive(map_expiry): map_expiry=timezone.make_aware(map_expiry)
-        if map_token and map_expiry and map_expiry <= timezone.now():
-            return ok({'detail':'Map access expiry must be in the future'},400)
-        if not map_token: map_expiry=None
+        map_token = programme.public_map_token or ''
+        map_expiry = programme.public_map_token_expires_at
 
         theme_config = updates.get('theme_config', programme.theme_config)
         if not isinstance(theme_config, dict):

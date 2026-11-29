@@ -5,6 +5,7 @@ import { Save, Plus, Trash2, Target, Users, UserRound } from "lucide-react";
 import { SearchSelect } from "../../components/SearchSelect";
 import { t } from "../../i18n";
 import { CollapsibleCard } from "../../components/CollapsibleCard";
+import { useToast } from "../../components/ToastProvider";
 
 const blank = {
   name: "",
@@ -33,10 +34,10 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
       skillId: "",
       value: 0,
     }),
-    [msg, setMsg] = useState(""),
     [loadError, setLoadError] = useState(""),
     [saveConfirm, setSaveConfirm] = useState(false),
     [confirmId, setConfirmId] = useState<number | null>(null);
+  const { show } = useToast();
   const load = () =>
     api<any>("/skills/")
       .then((r) => {
@@ -72,6 +73,16 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
         j === i ? { ...m, [k]: v } : m,
       ),
     });
+  const progressSkills = useMemo(() => {
+    const selectedYouth = youth.find(
+      (person) => String(person.id) === String(progress.profileId),
+    );
+    const assignedIds = new Set(
+      (selectedYouth?.skillIds || []).map((id: number | string) => String(id)),
+    );
+    return items.filter((skill) => assignedIds.has(String(skill.id)));
+  }, [items, youth, progress.profileId]);
+
   const filteredItems = useMemo(() => {
     const q = skillSearch.trim().toLowerCase();
     return q
@@ -81,14 +92,13 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
       : items;
   }, [items, skillSearch]);
   async function save() {
-    setMsg("");
     try {
       await api("/skills/", { method: "POST", body: JSON.stringify(f) });
       setF({ ...blank });
-      setMsg("Skill saved");
-      load();
+      show(f.id ? "Skill updated successfully" : "Skill created successfully", "success");
+      void load();
     } catch (e) {
-      setMsg((e as Error).message);
+      show(e instanceof Error ? e.message : "Unable to save skill", "error");
     }
   }
   async function remove() {
@@ -98,22 +108,21 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
         method: "DELETE",
         body: JSON.stringify({ id: confirmId }),
       });
-      setMsg("Skill disabled");
-      load();
+      show("Skill disabled successfully", "success");
+      void load();
     } catch (e) {
-      setMsg((e as Error).message);
+      show(e instanceof Error ? e.message : "Unable to disable skill", "error");
     } finally {
       setConfirmId(null);
     }
   }
   async function assign() {
-    setMsg("");
     if (
       !assignment.skillId ||
       (!assignment.profileId && !assignment.groupId) ||
       (assignment.profileId && assignment.groupId)
     ) {
-      setMsg("Choose a skill and exactly one young person or group.");
+      show("Choose a skill and exactly one young person or group.", "error");
       return;
     }
     try {
@@ -127,10 +136,10 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
           groupId: assignment.groupId ? Number(assignment.groupId) : undefined,
         }),
       });
-      setMsg("Skill assigned");
+      show("Skill assigned successfully", "success");
       setAssignment({ ...assignment, profileId: "", groupId: "" });
     } catch (e) {
-      setMsg((e as Error).message);
+      show(e instanceof Error ? e.message : "Unable to assign skill", "error");
     }
   }
   if (loadError)
@@ -209,7 +218,7 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
                 max="5000"
                 value={f.xp_reward}
                 onChange={(e) =>
-                  setF({ ...f, xp_reward: Number(e.target.value) || 0 })
+                  setF({ ...f, xp_reward: Math.round(Number(e.target.value) || 0) })
                 }
               />
             </label>
@@ -287,7 +296,7 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
                       max="100"
                       value={m.progress ?? 1}
                       onChange={(e) =>
-                        setM(i, "progress", Number(e.target.value) || 1)
+                        setM(i, "progress", Math.round(Number(e.target.value) || 1))
                       }
                     />
                   </label>
@@ -299,7 +308,7 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
                       max="5000"
                       value={m.xp}
                       onChange={(e) =>
-                        setM(i, "xp", Number(e.target.value) || 0)
+                        setM(i, "xp", Math.round(Number(e.target.value) || 0))
                       }
                     />
                   </label>
@@ -349,7 +358,6 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
                 {t("cancelEdit")}
               </Button>
             )}
-            {msg && <span className="muted">{msg}</span>}
           </div>
         </CollapsibleCard>
         <CollapsibleCard
@@ -421,21 +429,30 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
             <SearchSelect
               label="Young person"
               value={progress.profileId}
-              onChange={(v) => setProgress({ ...progress, profileId: v })}
+              onChange={(v) =>
+                setProgress({ ...progress, profileId: v, skillId: "" })
+              }
               placeholder="Choose"
               searchPlaceholder="Search young person…"
               options={youth.map((x) => ({ value: x.id, label: x.name }))}
             />
             <label>
-              Skill
+              Assigned skill
               <select
                 value={progress.skillId}
+                disabled={!progress.profileId}
                 onChange={(e) =>
                   setProgress({ ...progress, skillId: e.target.value })
                 }
               >
-                <option value="">Choose</option>
-                {items.map((x) => (
+                <option value="">
+                  {!progress.profileId
+                    ? "Choose a young person first"
+                    : progressSkills.length
+                      ? "Choose an assigned skill"
+                      : "No skills assigned"}
+                </option>
+                {progressSkills.map((x: any) => (
                   <option key={x.id} value={x.id}>
                     {x.name}
                   </option>
@@ -452,7 +469,7 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
                 onChange={(e) =>
                   setProgress({
                     ...progress,
-                    value: Number(e.target.value) || 0,
+                    value: Math.round(Number(e.target.value) || 0) || 0,
                   })
                 }
               />
@@ -471,13 +488,14 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
                     progress: Number(progress.value),
                   }),
                 });
-                setMsg(
+                show(
                   (r.awarded || []).length
                     ? `Progress saved — ${(r.awarded || []).map((x: any) => `${x.name}: +${x.xp} XP`).join(", ")}`
-                    : "Progress saved",
+                    : "Player progress saved successfully",
+                  "success",
                 );
               } catch (e) {
-                setMsg((e as Error).message);
+                show(e instanceof Error ? e.message : "Unable to save player progress", "error");
               }
             }}
           >
