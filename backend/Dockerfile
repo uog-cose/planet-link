@@ -8,4 +8,4 @@ COPY . .
 RUN chmod +x entrypoint.sh && mkdir -p /app/data /app/staticfiles /app/media && chown -R youthquest:youthquest /app
 EXPOSE 8000
 ENTRYPOINT ["/app/entrypoint.sh"]
-CMD ["gunicorn","config.asgi:application","--bind","0.0.0.0:8000","--workers","2","--worker-class","uvicorn.workers.UvicornWorker","--access-logfile","-","--timeout","60","--max-requests","1000","--max-requests-jitter","100"]
+CMD ["gunicorn","config.asgi:application","--bind","0.0.0.0:8000","--workers","1","--worker-class","uvicorn.workers.UvicornWorker","--access-logfile","-","--timeout","60","--max-requests","1000","--max-requests-jitter","100"]
