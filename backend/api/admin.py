@@ -1,5 +1,6 @@
 from .common import *
-from django.db import IntegrityError, DatabaseError
+from django.db import IntegrityError, DatabaseError, transaction
+from django.db.models.deletion import ProtectedError
 from django.utils.dateparse import parse_datetime
 
 @require_http_methods(["GET", "POST", "PATCH"])
@@ -79,10 +80,25 @@ def admin_instances(request):
         name = programme.name
         programme_id = programme.id
         try:
-            AuditLog.objects.create(actor=request.user, programme=programme, action="programme_deleted", target=str(programme_id), detail={"name": name})
-        except DatabaseError:
-            pass
-        programme.delete()
+            with transaction.atomic():
+                programme = Programme.objects.select_for_update().get(pk=programme_id)
+                AuditLog.objects.create(
+                    actor=request.user,
+                    programme=programme,
+                    action="programme_deleted",
+                    target=str(programme_id),
+                    detail={"name": name},
+                )
+                EventCheckIn.objects.filter(event__programme=programme).delete()
+                AttendanceSession.objects.filter(programme=programme).delete()
+                GameAttempt.objects.filter(game__programme=programme).delete()
+                DrawingSubmission.objects.filter(game__programme=programme).delete()
+                GroupXPContribution.objects.filter(group__programme=programme).delete()
+                programme.delete()
+        except ProtectedError:
+            return ok({"detail": "This instance still has protected records and could not be deleted. Archive it instead."}, 409)
+        except Programme.DoesNotExist:
+            return ok({"detail": "Programme not found"}, 404)
         return ok({"ok": True, "deletedId": programme_id})
 
     name = str(body.get("name", "")).strip()[:120]
@@ -424,19 +440,8 @@ def admin_config(request):
         if len({str(x.get('tier')).strip().lower() for x in milestones}) != len(milestones):
             return ok({'detail':'Milestone names must be unique'},400)
 
-        map_token = str(updates.get('public_map_token', programme.public_map_token or '')).strip()
-        if len(map_token) > 160:
-            return ok({'detail':'Map access code must be 160 characters or fewer'},400)
-        map_expiry = updates.get('public_map_token_expires_at', programme.public_map_token_expires_at)
-        if isinstance(map_expiry,str):
-            try:
-                map_expiry=parse_datetime(map_expiry)
-                if map_expiry is None: raise ValueError
-            except (ValueError,TypeError): return ok({'detail':'Invalid map access expiry date/time'},400)
-        if map_expiry and timezone.is_naive(map_expiry): map_expiry=timezone.make_aware(map_expiry)
-        if map_token and map_expiry and map_expiry <= timezone.now():
-            return ok({'detail':'Map access expiry must be in the future'},400)
-        if not map_token: map_expiry=None
+        map_token = programme.public_map_token or ''
+        map_expiry = programme.public_map_token_expires_at
 
         theme_config = updates.get('theme_config', programme.theme_config)
         if not isinstance(theme_config, dict):

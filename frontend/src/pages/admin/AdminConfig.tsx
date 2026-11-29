@@ -461,15 +461,26 @@ export function AdminConfig() {
                   const id = e.target.value; setAttendanceTargetId(id);
                   const rows = attendanceTargetType === "group" ? attendanceTargets?.groups : attendanceTargets?.people;
                   const found = (rows || []).find((row: any) => String(row.id) === id);
-                  setAttendanceTargetDays(Array.isArray(found?.attendanceDays) ? found.attendanceDays : []);
+                  setAttendanceTargetDays(
+                    Array.isArray(found?.attendanceDays)
+                      ? found.attendanceDays
+                      : (Array.isArray(found?.effectiveDays) ? found.effectiveDays : []),
+                  );
                   setAttendanceOverride(found?.attendanceDays !== null);
                 }}>
                   <option value="">Choose…</option>
-                  {(attendanceTargetType === "group" ? (attendanceTargets?.groups || []) : (attendanceTargets?.people || [])).map((row: any) => <option key={row.id} value={row.id}>{row.name || row.gamertag}</option>)}
+                  {(attendanceTargetType === "group" ? (attendanceTargets?.groups || []) : (attendanceTargets?.people || [])).map((row: any) => <option key={row.id} value={row.id}>{row.name || row.gamertag}{row.isActive === false ? " (account disabled)" : ""}{Array.isArray(row.groups) && row.groups.length ? ` · ${row.groups.join(", ")}` : ""}</option>)}
                 </select>
               </label>
             </div>
-            <label className="weekday-option"><input type="checkbox" checked={attendanceOverride} onChange={(e) => setAttendanceOverride(e.target.checked)} /> Use custom schedule (otherwise inherit)</label>
+            <label className="weekday-option"><input type="checkbox" checked={attendanceOverride} onChange={(e) => {
+              if (e.target.checked && !attendanceOverride && attendanceTargetId) {
+                const rows = attendanceTargetType === "group" ? attendanceTargets?.groups : attendanceTargets?.people;
+                const found = (rows || []).find((row: any) => String(row.id) === attendanceTargetId);
+                setAttendanceTargetDays(Array.isArray(found?.effectiveDays) ? found.effectiveDays : []);
+              }
+              setAttendanceOverride(e.target.checked);
+            }} /> Use custom schedule (otherwise inherit)</label>
             {attendanceOverride && <div className="weekday-checkboxes">
               {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day, index) => <label className="weekday-option" key={day}><input type="checkbox" checked={attendanceTargetDays.includes(index)} onChange={(e) => setAttendanceTargetDays(current => e.target.checked ? [...current, index].sort() : current.filter(value => value !== index))} /><span>{day}</span></label>)}
             </div>}

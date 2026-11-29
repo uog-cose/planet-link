@@ -452,6 +452,63 @@ class InstanceVisibilityRegressionTests(TestCase):
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.programme_id, self.hidden.id)
 
+    def test_delete_instance_handles_all_current_protected_dependencies(self):
+        youth_user = User.objects.create_user('delete-instance-youth', password='YouthQuest123!')
+        youth = Profile.objects.create(
+            user=youth_user, role='youth', gamertag='Delete Test', programme=self.hidden,
+        )
+        group = Group.objects.create(name='Protected group', programme=self.hidden)
+        xp_transaction = XPTransaction.objects.create(
+            target=youth, actor=self.user, programme=self.hidden,
+            amount=25, source='test', reason='Programme deletion regression',
+        )
+        contribution = GroupXPContribution.objects.create(
+            group=group, transaction=xp_transaction, amount=25,
+        )
+        event = MapEvent.objects.create(
+            programme=self.hidden, title='Protected event', description='Test event',
+        )
+        session = AttendanceSession.objects.create(
+            programme=self.hidden, event=event, created_by=self.user,
+            token='delete-instance-attendance-token',
+            expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        checkin = EventCheckIn.objects.create(
+            event=event, participant=youth, verified_by=self.user,
+        )
+        challenge = Challenge.objects.create(
+            programme=self.hidden, title='Protected challenge', description='Test challenge',
+        )
+        assignment = GameAssignment.objects.create(
+            game=challenge, assigned_by=self.user, target_profile=youth,
+        )
+        attempt = GameAttempt.objects.create(
+            assignment=assignment, profile=youth, game=challenge,
+        )
+        drawing = DrawingSubmission.objects.create(
+            profile=youth, game=challenge, title='Protected drawing', stroke_data=[],
+        )
+
+        response = self.client.post(
+            '/api/admin/instances/',
+            data=json.dumps({'action':'delete','programmeId':self.hidden.id}),
+            content_type='application/json',
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(Programme.objects.filter(pk=self.hidden.id).exists())
+        self.assertFalse(Group.objects.filter(pk=group.pk).exists())
+        self.assertFalse(MapEvent.objects.filter(pk=event.pk).exists())
+        self.assertFalse(Challenge.objects.filter(pk=challenge.pk).exists())
+        self.assertFalse(GroupXPContribution.objects.filter(pk=contribution.pk).exists())
+        self.assertFalse(AttendanceSession.objects.filter(pk=session.pk).exists())
+        self.assertFalse(EventCheckIn.objects.filter(pk=checkin.pk).exists())
+        self.assertFalse(GameAttempt.objects.filter(pk=attempt.pk).exists())
+        self.assertFalse(DrawingSubmission.objects.filter(pk=drawing.pk).exists())
+        self.assertTrue(AuditLog.objects.filter(
+            action='programme_deleted', target=str(self.hidden.id),
+        ).exists())
+
 
 class MultiProgrammeSecurityTests(TestCase):
     def setUp(self):

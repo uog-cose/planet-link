@@ -101,12 +101,28 @@ def attendance_schedule(request):
         return ok({"detail": "No active programme"}, 400)
     if request.method == "GET":
         from core.models import Group
-        groups = Group.objects.filter(programme=programme).order_by("name")
-        people = Profile.objects.filter(programme=programme, role="youth", user__is_active=True).order_by("gamertag")
+        from core.services import effective_attendance_days
+        groups = list(Group.objects.filter(programme=programme).order_by("name"))
+        people = list(
+            Profile.objects.filter(programme=programme, role="youth")
+            .select_related("user").prefetch_related("groups")
+            .order_by("gamertag", "id")
+        )
+        programme_days = (programme.attendance_config or {}).get("default_days", [0, 1, 2, 3, 4, 5, 6])
         return ok({
-            "programme": {"defaultDays": (programme.attendance_config or {}).get("default_days", [])},
-            "groups": [{"id": g.id, "name": g.name, "attendanceDays": g.attendance_days} for g in groups],
-            "people": [{"id": p.id, "gamertag": p.gamertag, "attendanceDays": p.attendance_days} for p in people],
+            "programme": {"defaultDays": programme_days},
+            "groups": [{
+                "id": g.id, "name": g.name, "attendanceDays": g.attendance_days,
+                "effectiveDays": g.attendance_days if g.attendance_days is not None else programme_days,
+                "inherits": g.attendance_days is None,
+            } for g in groups],
+            "people": [{
+                "id": p.id, "gamertag": p.gamertag, "attendanceDays": p.attendance_days,
+                "effectiveDays": effective_attendance_days(p, programme),
+                "groups": list(p.groups.filter(programme=programme).values_list("name", flat=True)),
+                "isActive": p.user.is_active,
+                "inherits": p.attendance_days is None,
+            } for p in people],
             "weekdayOptions": [{"value": i, "label": label} for i, label in enumerate(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])],
         })
     body = parse_json(request) or {}

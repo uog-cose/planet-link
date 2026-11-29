@@ -44,7 +44,9 @@ def refresh(request):
         return ok({"detail": "Refresh token missing"}, 401)
     now = timezone.now()
     with transaction.atomic():
-        current = RefreshToken.objects.select_for_update().select_related("user", "user__profile").filter(token_hash=token_hash(raw)).first()
+        current = RefreshToken.objects.select_for_update().select_related("user", "user__profile").filter(
+            token_hash=token_hash(raw), user__profile__isnull=False
+        ).first()
         if not current or current.expires_at <= now or not current.user.is_active:
             if current:
                 revoke_refresh_family(current.family_id)
