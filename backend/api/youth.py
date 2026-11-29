@@ -1,7 +1,7 @@
 from .common import *
 from core.models import GroupTierUnlock
 from core.game_engine import GAME_TYPES, make_challenge, score_attempt, xp_for_performance, game_specific_xp
-from core.services import programme_local_date, attendance_streak_multiplier, scheduled_attendance_streak, effective_attendance_days
+from core.services import programme_local_date, attendance_streak_multiplier, scheduled_attendance_streak, effective_attendance_days, programme_progress_for
 from django.http import FileResponse
 from django.db.models import Sum
 
@@ -13,11 +13,12 @@ def dashboard(request):
     programme = active_programme_for(p)
     if not programme:
         return ok({'detail': 'No active programme'}, 400)
+    progress = programme_progress_for(p, programme)
     scoring_config = programme.group_scoring_config if isinstance(programme.group_scoring_config, dict) else {}
     minimum_group_size = max(1, int(scoring_config.get('minimum_group_size', 2) or 2))
     group_rows = []
     for group in Group.objects.filter(programme=programme).prefetch_related('members', 'tier_unlocks'):
-        eligible = group.members.filter(role='youth', programme=programme)
+        eligible = group.members.filter(id__in=profiles_in_programme(programme,include_inactive=True).values('id'))
         if not group.include_inactive_members:
             eligible = eligible.filter(user__is_active=True)
         eligible_people = list(eligible.only('id'))
@@ -80,10 +81,10 @@ def dashboard(request):
         completed_indexes=set(ps.completed_milestones if isinstance(ps.completed_milestones,list) else [])
         current_level=min(len(skill_milestones)+1, 1 + sum(1 for i,m in enumerate(skill_milestones) if ps.progress >= int(m.progress or 0) or i in completed_indexes))
         skills.append({"name": ps.skill.name, "description": ps.skill.description, "progress": ps.progress, "completed": ps.completed, "reward": ps.skill.xp_reward, "currentLevel": current_level, "totalLevels": len(skill_milestones)+1, "completedMilestones": list(completed_indexes), "milestones":[{"id":m.id,"name":m.name,"progress":m.progress,"xp":m.xp,"rewardId":m.reward_id,"reward":m.reward.name if m.reward_id else "","mysteryBox":bool(m.reward_id and m.reward and 'mystery' in m.reward.name.lower())} for m in skill_milestones]})
-    badges = [{"name": b.badge.name, "description": b.badge.description, "icon": b.badge.icon} for b in p.profilebadge_set.select_related("badge")]
+    badges = [{"name": b.badge.name, "description": b.badge.description, "icon": b.badge.icon} for b in p.profilebadge_set.select_related("badge").filter(models.Q(badge__programme=programme) | models.Q(badge__programme__isnull=True))]
     milestone_defs=[m for m in (programme.milestones if isinstance(programme.milestones,list) else []) if isinstance(m,dict) and str(m.get('tier','')).strip()]
     achievement_total=len(milestone_defs)
-    achievement_unlocked=sum(1 for m in milestone_defs if p.lifetime_xp >= int(m.get('xp',0) or 0))
+    achievement_unlocked=sum(1 for m in milestone_defs if progress.lifetime_xp >= int(m.get('xp',0) or 0))
     milestone_reward_ids={int(m.get('rewardId')) for m in milestone_defs if str(m.get('rewardId','')).isdigit()}
     milestone_reward_names={r.id:r.name for r in Reward.objects.filter(id__in=milestone_reward_ids,programme=programme)}
     awards=[{'tier':str(m.get('tier','Milestone')),'xp':int(m.get('xp',0) or 0),'color':str(m.get('color','#9d8cff')),'rewardId':m.get('rewardId'),'rewardName':milestone_reward_names.get(int(m.get('rewardId'))) if str(m.get('rewardId','')).isdigit() else '', 'mysteryBox':bool(str(milestone_reward_names.get(int(m.get('rewardId'))) if str(m.get('rewardId','')).isdigit() else '').lower().find('mystery')>=0)} for m in sorted(milestone_defs,key=lambda x:int(x.get('xp',0) or 0))]
@@ -127,7 +128,7 @@ def dashboard(request):
             row=qs.order_by('raw_score').first() if better=='lower' else qs.order_by('-raw_score').first()
             personal_bests.append({'kind':kind,'label':label,'score':float(row.raw_score or 0),'unit':unit,'gameTitle':row.game.title})
     points_assigned=list(p.xp_transactions.filter(programme=programme,source__in=['staff','staff-award','staff-award-approved','qr-approved','point-award','qr-points']).order_by('-created_at')[:10].values('amount','reason','created_at','source'))
-    attendance_dates=list(p.attendances.filter(session__programme=programme).order_by('-attendance_date').values_list('attendance_date',flat=True))
+    attendance_dates=list(p.attendances.filter(programme=programme).order_by('-attendance_date').values_list('attendance_date',flat=True))
     today=programme_local_date(programme, now)
     attendance_date_set = set(attendance_dates)
     week_start = today - timedelta(days=today.weekday())
@@ -166,7 +167,7 @@ def dashboard(request):
     }
 
     attendance_streak = scheduled_attendance_streak(p, programme, now)
-    today_attendance = Attendance.objects.filter(participant=p, session__programme=programme, attendance_date=programme_local_date(programme, now)).exists()
+    today_attendance = Attendance.objects.filter(participant=p, programme=programme, attendance_date=programme_local_date(programme, now)).exists()
     next_attendance_streak = attendance_streak + 1
     attendance_rules = programme.streak_rules if isinstance(programme.streak_rules, list) else []
     valid_attendance_rules = sorted(
@@ -184,7 +185,7 @@ def dashboard(request):
         'milestoneWithinDays': max(0, int(next_attendance_rule.get('events', next_attendance_rule.get('days', 0)) or 0) - attendance_streak) if next_attendance_rule else None,
         'nextRewardXp': int(round(attendance_base_xp * next_attendance_multiplier)),
     }
-    return ok({"loginStreak": login_streak_payload, "onsiteAttendanceStreak": attendance_streak_payload, "profile": {"gamertag": p.gamertag, "avatar": p.avatar, "avatarImageUrl": (request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None), "milestoneTier": milestone_tier(p), "milestoneColor": milestone_color(p), "currentXp": p.current_xp, "lifetimeXp": p.lifetime_xp, "level": p.level, "streak": current_attendance_streak(p), "groupXp": sum(int(g.get('xp',0) or 0) for g in groups)}, "groups": groups, "skills": skills, "badges": badges, "personalBests": personal_bests, "achievementStats": {"unlocked": achievement_unlocked, "total": achievement_total}, "awards": awards, "notifications": notes, "challenges": challenges, "drawings": drawings, "recentXp": recent_xp, "attendanceStats":{"last7":attendance_last7,"last28":attendance_last28,"daysLast7":sum(attendance_last7),"daysLast28":sum(attendance_last28),"trend":attendance_trend}, "rewardCards": reward_cards, "rewardAvailable": reward_available, "activityTabs":{"attendance":list(p.attendances.filter(session__programme=programme).order_by("-attended_at")[:10].values("attended_at","attendance_date")),"scratch":list(p.scratch_claims.filter(reward__programme=programme).order_by("-claimed_at")[:10].values("award_name","amount","claimed_at")),"games":game_activity,"pointsAssigned":points_assigned,"publicPoints":list(p.xp_transactions.filter(programme=programme,source="public").order_by("-created_at")[:10].values("amount","reason","created_at"))}, "programme": programme and {"name":programme.name,"location":programme.location,"theme":programme.theme,"target_xp":programme.target_xp,"theme_config":programme.theme_config,"milestones":programme.milestones,"dashboardConfig":((programme.public_config or {}).get("youthDashboard", {}) if isinstance(programme.public_config,dict) else {})}, **events})
+    return ok({"loginStreak": login_streak_payload, "onsiteAttendanceStreak": attendance_streak_payload, "profile": {"gamertag": p.gamertag, "avatar": p.avatar, "avatarImageUrl": (request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None), "milestoneTier": milestone_tier(p, programme), "milestoneColor": milestone_color(p, programme), "currentXp": progress.current_xp, "lifetimeXp": progress.lifetime_xp, "level": progress.level, "streak": current_attendance_streak(p, programme), "groupXp": sum(int(g.get('xp',0) or 0) for g in groups)}, "groups": groups, "skills": skills, "badges": badges, "personalBests": personal_bests, "achievementStats": {"unlocked": achievement_unlocked, "total": achievement_total}, "awards": awards, "notifications": notes, "challenges": challenges, "drawings": drawings, "recentXp": recent_xp, "attendanceStats":{"last7":attendance_last7,"last28":attendance_last28,"daysLast7":sum(attendance_last7),"daysLast28":sum(attendance_last28),"trend":attendance_trend}, "rewardCards": reward_cards, "rewardAvailable": reward_available, "activityTabs":{"attendance":list(p.attendances.filter(programme=programme).order_by("-attended_at")[:10].values("attended_at","attendance_date")),"scratch":list(p.scratch_claims.filter(reward__programme=programme).order_by("-claimed_at")[:10].values("award_name","amount","claimed_at")),"games":game_activity,"pointsAssigned":points_assigned,"publicPoints":list(p.xp_transactions.filter(programme=programme,source__in=["public","public-points"]).order_by("-created_at")[:10].values("amount","reason","created_at"))}, "programme": programme and {"name":programme.name,"location":programme.location,"theme":programme.theme,"target_xp":programme.target_xp,"theme_config":programme.theme_config,"milestones":programme.milestones,"dashboardConfig":((programme.public_config or {}).get("youthDashboard", {}) if isinstance(programme.public_config,dict) else {})}, **events})
 
 @require_http_methods(["POST"])
 def xp(request):
@@ -202,19 +203,19 @@ def xp(request):
     programme=active_programme_for(p)
     if not programme:
         return ok({'detail':'No active programme'},403)
-    if target.programme_id != programme.id:
+    if not profile_has_active_membership(target, programme):
         return ok({'detail':'Young person is outside your active programme'},403)
     if amount <= 0 or amount > 5000:
         return ok({"detail": "XP awards must be between 1 and 5000. Use the penalty endpoint for deductions."}, 400)
     reason = str(body.get("reason", "Staff award"))[:240]
     programme=active_programme_for(p)
     if p.role=="worker" and amount>int(programme.max_worker_points if programme else 100):
-        req=PointAwardRequest.objects.create(target=target,requested_by=request.user,amount=amount,reason=reason)
+        req=PointAwardRequest.objects.create(target=target,programme=programme,requested_by=request.user,amount=amount,reason=reason)
         AuditLog.objects.create(actor=request.user,action="point_award_requested",target=str(target.id),detail={"requestId":str(req.id),"amount":amount,"reason":reason,"source":"legacy-xp"})
         return ok({"status":"pending","requestId":req.id},202)
-    tx, target = award_xp(target=target, actor=request.user, amount=amount, source='staff', reason=reason)
+    tx, target = award_xp(target=target, actor=request.user, amount=amount, source='staff', reason=reason, programme=programme)
     AuditLog.objects.create(actor=request.user, action="xp_change", target=str(target.id), detail={"amount": amount, "reason": reason})
-    return ok({"ok": True, "newXp": target.current_xp})
+    return ok({"ok": True, "newXp": programme_progress_for(target, programme).current_xp})
 
 @require_http_methods(["GET"])
 @auth_required
@@ -338,7 +339,7 @@ def game_submit(request):
         selected_attempt=attempt
         selected_attempt.xp_awarded=xp
         selected_attempt.save(update_fields=['xp_awarded'])
-        if xp>0: award_xp(target=p,actor=request.user,amount=xp,source='benchmark-game',reason=f'Game: {game.title}',notify=False)
+        if xp>0: award_xp(target=p,actor=request.user,amount=xp,source='benchmark-game',reason=f'Game: {game.title}',notify=False,programme=game.programme)
         AuditLog.objects.create(actor=request.user,action='benchmark_game_completed',target=str(p.id),detail={'attemptId':str(attempt.id),'gameId':game.id,'rawScore':float(raw_score),'unit':unit,'performance':round(float(performance),2),'xp':xp,'finalAttempt':final_attempt,'scoringPolicy':game.scoring_policy,'selectedAttemptId':str(selected_attempt.id) if final_attempt else None})
     message=(f'{xp} XP awarded.' if xp else 'No XP awarded.')
     attempt_xp=game_specific_xp(game.kind,float(raw_score),game.game_config,game.score_ranges,game.xp_reward)
@@ -360,7 +361,50 @@ def skills(request):
         if actor.role=='youth':
             assigned_ids=set(SkillAssignment.objects.filter(active=True).filter(models.Q(target_profile=actor)|models.Q(target_group__members=actor,target_group__programme=programme)).values_list('skill_id',flat=True))
             return ok({'items':[serialize(x,actor) for x in qs if x.id in assigned_ids]})
-        return ok({'items':[serialize(x) for x in qs],'youth':[{'id':p.id,'name':p.gamertag} for p in Profile.objects.filter(role='youth',programme=programme,user__is_active=True).order_by('gamertag')],'groups':[{'id':g.id,'name':g.name} for g in Group.objects.filter(programme=programme).order_by('name')]})
+        rewards = list(
+            Reward.objects.filter(programme=programme, active=True)
+            .order_by('name')
+            .values('id', 'name')
+        )
+        youth_profiles = profiles_in_programme(programme).order_by('gamertag')
+        assigned_skill_rows = (
+            SkillAssignment.objects.filter(active=True, skill__in=qs)
+            .filter(
+                models.Q(target_profile__in=youth_profiles)
+                | models.Q(
+                    target_group__members__in=youth_profiles,
+                    target_group__programme=programme,
+                )
+            )
+            .values_list(
+                'target_profile_id',
+                'target_group__members__id',
+                'skill_id',
+            )
+            .distinct()
+        )
+        assigned_by_profile = {}
+        for direct_profile_id, group_member_id, skill_id in assigned_skill_rows:
+            for profile_id in (direct_profile_id, group_member_id):
+                if profile_id is not None:
+                    assigned_by_profile.setdefault(profile_id, set()).add(skill_id)
+
+        return ok({
+            'items': [serialize(x) for x in qs],
+            'youth': [
+                {
+                    'id': p.id,
+                    'name': p.gamertag,
+                    'skillIds': sorted(assigned_by_profile.get(p.id, set())),
+                }
+                for p in youth_profiles
+            ],
+            'groups': [
+                {'id': g.id, 'name': g.name}
+                for g in Group.objects.filter(programme=programme).order_by('name')
+            ],
+            'rewards': rewards,
+        })
     if actor.role not in {'worker','admin'}: return ok({'detail':'Forbidden'},403)
     body=parse_json(request) or {}; sid=body.get('id')
     if request.method=='DELETE':
@@ -412,7 +456,7 @@ def skill_assign(request):
     profile_id=body.get('profileId'); group_id=body.get('groupId')
     if bool(profile_id)==bool(group_id):return ok({'detail':'Choose exactly one young person or group'},400)
     if profile_id:
-        try: target=Profile.objects.get(id=int(profile_id),role='youth',programme=programme,user__is_active=True)
+        try: target=profiles_in_programme(programme).get(id=int(profile_id))
         except (TypeError,ValueError,Profile.DoesNotExist):return ok({'detail':'Young person not found'},404)
         a,_=SkillAssignment.objects.update_or_create(skill=skill,target_profile=target,defaults={'target_group':None,'assigned_by':request.user,'active':True})
         create_notification(profile=target,title='New skill assigned',body=f'{skill.name} has been added to your Skills.',kind='skill',url='/skills')
@@ -420,7 +464,7 @@ def skill_assign(request):
         try: target=Group.objects.get(id=int(group_id),programme=programme)
         except (TypeError,ValueError,Group.DoesNotExist):return ok({'detail':'Group not found'},404)
         a,_=SkillAssignment.objects.update_or_create(skill=skill,target_group=target,defaults={'target_profile':None,'assigned_by':request.user,'active':True})
-        for member in target.members.filter(role='youth',programme=programme,user__is_active=True):
+        for member in target.members.filter(id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id')):
             ProfileSkill.objects.get_or_create(profile=member,skill=skill)
             create_notification(profile=member,title='New skill assigned',body=f'{skill.name} has been added to your Skills.',kind='skill',url='/skills')
     return ok({'ok':True,'assignmentId':a.id})
@@ -440,7 +484,7 @@ def skill_progress(request):
         target=actor
         assigned=SkillAssignment.objects.filter(skill=skill,active=True).filter(models.Q(target_profile=target)|models.Q(target_group__members=target,target_group__programme=programme)).exists()
     else:
-        try: target=Profile.objects.get(id=int(body.get('profileId')),role='youth',programme=programme,user__is_active=True)
+        try: target=profiles_in_programme(programme).get(id=int(body.get('profileId')))
         except (TypeError,ValueError,Profile.DoesNotExist):return ok({'detail':'Young person not found'},404)
         assigned=SkillAssignment.objects.filter(skill=skill,active=True).filter(models.Q(target_profile=target)|models.Q(target_group__members=target,target_group__programme=programme)).exists()
     if not assigned:return ok({'detail':'This skill has not been assigned to this young person or their group'},403)
@@ -456,7 +500,7 @@ def skill_progress(request):
         create_notification(profile=target,title='Skill completed!',body=f'{skill.name} is complete. Great work!',kind='achievement',url='/activity')
     awarded=[]
     for m in newly:
-        if m.xp: award_xp(target=target,actor=request.user,amount=m.xp,source='skill-milestone',reason=f'Skill: {skill.name} — {m.name}')
+        if m.xp: award_xp(target=target,actor=request.user,amount=m.xp,source='skill-milestone',reason=f'Skill: {skill.name} — {m.name}',programme=programme)
         if m.reward_id:
             RewardAssignment.objects.update_or_create(reward=m.reward,target_profile=target,defaults={'assigned_by':request.user,'active':True})
             create_notification(profile=target,title='Milestone reward unlocked',body=f'{m.reward.name} is now available.',kind='reward',url='/rewards')
@@ -466,8 +510,8 @@ def skill_progress(request):
 @require_http_methods(["GET"])
 @auth_required
 def profile_avatar_image(request, profile_id):
-    actor=profile_for(request); programme=active_programme_for(actor)
-    try: target=Profile.objects.get(id=int(profile_id),role='youth',programme=programme,user__is_active=True)
+    actor=profile_for(request)
+    try: target=Profile.objects.get(id=int(profile_id),role='youth') if actor.role in {'worker','admin'} else Profile.objects.get(id=int(profile_id),role='youth',user__is_active=True)
     except (TypeError,ValueError,Profile.DoesNotExist): return ok({'detail':'Avatar not found'},404)
     if actor.role=='youth' and actor.id!=target.id:return ok({'detail':'Forbidden'},403)
     if not target.avatar_image or not target.avatar_image.storage.exists(target.avatar_image.name):return ok({'detail':'Avatar not found'},404)
@@ -544,7 +588,7 @@ def scratch_claim(request):
             reward.awards=awards; reward.save(update_fields=['awards'])
         claim=ScratchClaim.objects.create(reward=reward,profile=p,award_name=award_name,award_type=award_type,amount=amount)
         if amount:
-            award_xp(target=p,actor=request.user,amount=amount,source='scratch-card',reason=f'Scratch card: {award_name}',notify=False)
+            award_xp(target=p,actor=request.user,amount=amount,source='scratch-card',reason=f'Scratch card: {award_name}',notify=False,programme=reward.programme)
         reward_title='Scratch card reward'
         reward_body=(f'{award_name} · +{amount} XP' if amount else f'{award_name} revealed')
         # If the assignment notification has not been shown yet, turn that pending
@@ -692,7 +736,7 @@ def drawing_submit(request):
             return ok({'detail':f'No retries remaining. You used {locked_attempts} of {locked_assignment.game.retries_per_player} attempts.','attemptsUsed':locked_attempts,'attemptsRemaining':0},400)
         submission=DrawingSubmission.objects.create(profile=p,game=locked_assignment.game,client_request_id=client_request_id,title=f"{locked_assignment.game.shape.title()} drawing",stroke_data=safe_strokes,score=amount,status='approved',feedback=f'Accuracy {accuracy}% — attempt recorded.')
         if awarded>0:
-            award_xp(target=p,actor=request.user,amount=awarded,source='drawing-game',reason=f'Drawing: {locked_assignment.game.shape.title()} drawing')
+            award_xp(target=p,actor=request.user,amount=awarded,source='drawing-game',reason=f'Drawing: {locked_assignment.game.shape.title()} drawing',programme=locked_assignment.game.programme)
         AuditLog.objects.create(actor=request.user,action='drawing_attempt_completed',target=str(p.id),detail={'submissionId':str(submission.id),'amount':amount,'accuracy':accuracy,'gameId':locked_assignment.game_id,'attemptsUsed':locked_attempts+1,'attemptsRemaining':max(0,int(locked_assignment.game.retries_per_player or 1)-(locked_attempts+1)),'finalAttempt':(locked_attempts+1)>=int(locked_assignment.game.retries_per_player or 1),'scoringPolicy':locked_assignment.game.scoring_policy,'selectedScore':selected_score,'awardedXp':awarded})
     message=f'{awarded} XP awarded.' if awarded else 'Drawing recorded. No XP awarded.'
     return ok({"id":str(submission.id),"status":submission.status,"score":amount,"accuracy":accuracy,"attemptXp":amount,"xp":awarded,"awardedXp":awarded,"selectedScore":selected_score,"attemptsUsed":locked_attempts+1,"attemptsRemaining":max(0,int(locked_assignment.game.retries_per_player or 1)-(locked_attempts+1)),"finalAttempt":(locked_attempts+1)>=int(locked_assignment.game.retries_per_player or 1),"scoringPolicy":locked_assignment.game.scoring_policy,"message":message},201)

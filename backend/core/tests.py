@@ -1,5 +1,6 @@
 from django.core.cache import cache
 from django.test import TestCase as DjangoTestCase, Client
+from django.db import IntegrityError, transaction
 from django.contrib.auth.models import User
 from core.models import *
 from django.utils import timezone
@@ -1495,3 +1496,180 @@ class ScratchCardConfigurationTests(TestCase):
         self.assertIsNone(reward.end_at)
         self.assertEqual(reward.awards[0]['name'], 'XP points')
         self.assertEqual(reward.awards[0]['xp'], 25)
+
+
+class ProgrammeScopedFoundationTests(TestCase):
+    def setUp(self):
+        self.programme_a = Programme.objects.create(name='Scope A', location='A')
+        self.programme_b = Programme.objects.create(name='Scope B', location='B')
+        self.user = User.objects.create_user('scope-youth', password='YouthQuest123!')
+        self.profile = Profile.objects.create(
+            user=self.user, role='youth', gamertag='Scope Youth', programme=self.programme_a,
+            current_xp=120, lifetime_xp=150, level=1, streak=3,
+        )
+        ProgrammeMembership.objects.create(user=self.user, programme=self.programme_a)
+        ProgrammeMembership.objects.create(user=self.user, programme=self.programme_b)
+
+    def test_archived_membership_is_not_authorised_by_legacy_profile_programme(self):
+        from api.common import user_can_access_programme, active_programme_for
+        membership = ProgrammeMembership.objects.get(user=self.user, programme=self.programme_a)
+        membership.status = 'archived'
+        membership.archived_at = timezone.now()
+        membership.save(update_fields=['status', 'archived_at', 'updated_at'])
+        self.assertFalse(user_can_access_programme(self.user, self.programme_a))
+        self.assertEqual(active_programme_for(self.profile).id, self.programme_b.id)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.programme_id, self.programme_b.id)
+
+    def test_programme_progress_is_unique_and_isolated(self):
+        from core.services import programme_progress_for
+        progress_a = programme_progress_for(self.profile, self.programme_a)
+        progress_b = programme_progress_for(self.profile, self.programme_b)
+        self.assertEqual(progress_a.current_xp, 120)
+        self.assertEqual(progress_a.lifetime_xp, 150)
+        self.assertEqual(progress_a.streak, 3)
+        self.assertEqual(progress_b.current_xp, 0)
+        self.assertEqual(progress_b.lifetime_xp, 0)
+        self.assertEqual(progress_b.streak, 0)
+        self.assertNotEqual(progress_a.current_xp, progress_b.current_xp)
+        self.assertEqual(ProgrammeMemberProgress.objects.filter(profile=self.profile).count(), 2)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ProgrammeMemberProgress.objects.create(profile=self.profile, programme=self.programme_a)
+
+    def test_attendance_and_daily_login_uniqueness_are_programme_scoped(self):
+        session_a = AttendanceSession.objects.create(
+            programme=self.programme_a, created_by=self.user,
+            token='scope-attendance-a', expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        session_b = AttendanceSession.objects.create(
+            programme=self.programme_b, created_by=self.user,
+            token='scope-attendance-b', expires_at=timezone.now() + timedelta(minutes=10),
+        )
+        today = timezone.localdate()
+        Attendance.objects.create(session=session_a, participant=self.profile, programme=self.programme_a, attendance_date=today)
+        Attendance.objects.create(session=session_b, participant=self.profile, programme=self.programme_b, attendance_date=today)
+        DailyLogin.objects.create(profile=self.profile, programme=self.programme_a, local_date=today)
+        DailyLogin.objects.create(profile=self.profile, programme=self.programme_b, local_date=today)
+        self.assertEqual(Attendance.objects.filter(participant=self.profile, attendance_date=today).count(), 2)
+        self.assertEqual(DailyLogin.objects.filter(profile=self.profile, local_date=today).count(), 2)
+
+    def test_award_xp_isolated_per_programme(self):
+        from core.services import award_xp, programme_progress_for
+        award_xp(target=self.profile, actor=self.user, amount=40, source='test-a', reason='Programme A', programme=self.programme_a, notify=False)
+        award_xp(target=self.profile, actor=self.user, amount=25, source='test-b', reason='Programme B', programme=self.programme_b, notify=False)
+        progress_a = programme_progress_for(self.profile, self.programme_a)
+        progress_b = programme_progress_for(self.profile, self.programme_b)
+        self.assertEqual(progress_a.current_xp, 160)
+        self.assertEqual(progress_a.lifetime_xp, 190)
+        self.assertEqual(progress_b.current_xp, 25)
+        self.assertEqual(progress_b.lifetime_xp, 25)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.current_xp, 160)
+        self.assertEqual(list(XPTransaction.objects.filter(target=self.profile).order_by('programme_id').values_list('programme_id', 'amount')), [(self.programme_a.id, 40), (self.programme_b.id, 25)])
+
+    def test_milestone_badges_are_scoped_to_the_programme_that_awarded_them(self):
+        from core.services import award_xp
+        self.programme_a.milestones = [{'tier': 'Bronze', 'xp': 100}]
+        self.programme_a.save(update_fields=['milestones'])
+        self.programme_b.milestones = [{'tier': 'Silver', 'xp': 100}]
+        self.programme_b.save(update_fields=['milestones'])
+        award_xp(target=self.profile, actor=self.user, amount=100, source='test-a', reason='Programme A milestone', programme=self.programme_a, notify=False)
+        badge_a = Badge.objects.get(name=f'{self.programme_a.id}:Bronze')
+        self.assertEqual(badge_a.programme_id, self.programme_a.id)
+        self.assertFalse(ProfileBadge.objects.filter(profile=self.profile, badge__programme=self.programme_b).exists())
+        award_xp(target=self.profile, actor=self.user, amount=100, source='test-b', reason='Programme B milestone', programme=self.programme_b, notify=False)
+        badge_b = Badge.objects.get(name=f'{self.programme_b.id}:Silver')
+        self.assertEqual(badge_b.programme_id, self.programme_b.id)
+        self.assertEqual(set(ProfileBadge.objects.filter(profile=self.profile).values_list('badge__programme_id', flat=True)), {self.programme_a.id, self.programme_b.id})
+
+    def test_worker_can_switch_only_between_assigned_programmes(self):
+        from django.test import Client
+        worker_user = User.objects.create_user('scope-worker', password='YouthQuest123!')
+        worker = Profile.objects.create(user=worker_user, role='worker', gamertag='Worker', programme=self.programme_a)
+        ProgrammeMembership.objects.create(user=worker_user, programme=self.programme_a)
+        ProgrammeMembership.objects.create(user=worker_user, programme=self.programme_b)
+        self.client.force_login(worker_user)
+        response = self.client.post('/api/admin/instances/', data=json.dumps({'action':'switch','programmeId':self.programme_b.id}), content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.json())
+        worker.refresh_from_db()
+        self.assertEqual(worker.programme_id, self.programme_b.id)
+        unassigned = Programme.objects.create(name='Scope C', location='C')
+        response = self.client.post('/api/admin/instances/', data=json.dumps({'action':'switch','programmeId':unassigned.id}), content_type='application/json')
+        self.assertEqual(response.status_code, 403)
+
+    def test_reassignment_requires_confirmation_and_deletes_all_points(self):
+        from core.services import award_xp
+        admin_user = User.objects.create_user('scope-admin', password='YouthQuest123!')
+        admin_profile = Profile.objects.create(user=admin_user, role='admin', gamertag='Admin', programme=self.programme_b)
+        ProgrammeMembership.objects.create(user=admin_user, programme=self.programme_b)
+        award_xp(target=self.profile, actor=admin_user, amount=60, source='test-a', reason='Source points', programme=self.programme_a, notify=False)
+        award_xp(target=self.profile, actor=admin_user, amount=30, source='test-b', reason='Other programme points', programme=self.programme_b, notify=False)
+        session = AttendanceSession.objects.create(programme=self.programme_a, created_by=admin_user, token='scope-retained-attendance', expires_at=timezone.now())
+        Attendance.objects.create(session=session, participant=self.profile, programme=self.programme_a, attendance_date=timezone.localdate())
+        self.client.force_login(admin_user)
+        url='/api/staff/accounts/'
+        response=self.client.post(url,data=json.dumps({'action':'reassign_programme','userId':self.user.id,'programmeId':self.programme_b.id}),content_type='application/json')
+        self.assertEqual(response.status_code,400)
+        response=self.client.post(url,data=json.dumps({'action':'reassign_programme','userId':self.user.id,'programmeId':self.programme_b.id,'confirmResetPoints':True}),content_type='application/json')
+        self.assertEqual(response.status_code,200,response.json())
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.programme_id,self.programme_b.id)
+        self.assertEqual(self.profile.current_xp,0)
+        self.assertFalse(XPTransaction.objects.filter(target=self.profile).exists())
+        self.assertEqual(ProgrammeMemberProgress.objects.get(profile=self.profile,programme=self.programme_b).current_xp,0)
+        self.assertTrue(Attendance.objects.filter(participant=self.profile,programme=self.programme_a).exists())
+        old_membership=ProgrammeMembership.objects.get(user=self.user,programme=self.programme_a)
+        self.assertEqual(old_membership.status,'archived')
+        self.assertEqual(ProgrammeMembership.objects.get(user=self.user,programme=self.programme_b).status,'active')
+
+    def test_worker_history_returns_all_programme_records_read_only(self):
+        from core.services import award_xp
+        worker_user=User.objects.create_user('history-worker',password='YouthQuest123!')
+        Profile.objects.create(user=worker_user,role='worker',gamertag='History Worker',programme=self.programme_a)
+        ProgrammeMembership.objects.create(user=worker_user,programme=self.programme_a)
+        ProgrammeMembership.objects.create(user=worker_user,programme=self.programme_b)
+        for programme, token in ((self.programme_a,'history-a'),(self.programme_b,'history-b')):
+            session=AttendanceSession.objects.create(programme=programme,created_by=worker_user,token=token,expires_at=timezone.now())
+            Attendance.objects.create(session=session,participant=self.profile,programme=programme,attendance_date=timezone.localdate())
+            award_xp(target=self.profile,actor=worker_user,amount=10,source='history-test',reason=programme.name,programme=programme,notify=False)
+        self.client.force_login(worker_user)
+        response=self.client.get(f'/api/worker/participant-history/?profileId={self.profile.id}')
+        self.assertEqual(response.status_code,200,response.json())
+        rows={item['programmeId']:item for item in response.json()['programmes']}
+        self.assertEqual(set(rows),{self.programme_a.id,self.programme_b.id})
+        self.assertEqual(len(rows[self.programme_a.id]['attendance']),1)
+        self.assertEqual(len(rows[self.programme_b.id]['attendance']),1)
+        self.assertEqual(len(rows[self.programme_a.id]['points']),1)
+        self.assertEqual(len(rows[self.programme_b.id]['points']),1)
+
+    def test_admin_can_create_multi_programme_youth_account(self):
+        admin_user = User.objects.create_user('multi-admin', password='YouthQuest123!')
+        Profile.objects.create(user=admin_user, role='admin', gamertag='Admin', programme=self.programme_a)
+        ProgrammeMembership.objects.create(user=admin_user, programme=self.programme_a)
+        self.client.force_login(admin_user)
+        response = self.client.post('/api/staff/accounts/', data=json.dumps({
+            'username':'multi-player','password':'YouthQuest123!','gamertag':'Multi Player',
+            'role':'youth','avatar':'orbit','programmeIds':[self.programme_a.id,self.programme_b.id],
+        }), content_type='application/json')
+        self.assertEqual(response.status_code,201,response.json())
+        created = User.objects.get(username='multi-player')
+        self.assertEqual(set(ProgrammeMembership.objects.filter(user=created,status='active').values_list('programme_id',flat=True)),{self.programme_a.id,self.programme_b.id})
+
+    def test_admin_can_archive_and_restore_programme_membership(self):
+        admin_user = User.objects.create_user('membership-admin', password='YouthQuest123!')
+        Profile.objects.create(user=admin_user, role='admin', gamertag='Membership Admin', programme=self.programme_b)
+        ProgrammeMembership.objects.create(user=admin_user, programme=self.programme_b)
+        self.client.force_login(admin_user)
+        response = self.client.post('/api/staff/accounts/', data=json.dumps({
+            'action':'set_memberships','userId':self.user.id,'programmeIds':[self.programme_b.id],
+        }), content_type='application/json')
+        self.assertEqual(response.status_code,200,response.json())
+        self.assertEqual(ProgrammeMembership.objects.get(user=self.user,programme=self.programme_a).status,'archived')
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.programme_id,self.programme_b.id)
+        response = self.client.post('/api/staff/accounts/', data=json.dumps({
+            'action':'restore_membership','userId':self.user.id,'programmeId':self.programme_a.id,
+        }), content_type='application/json')
+        self.assertEqual(response.status_code,200,response.json())
+        self.assertEqual(ProgrammeMembership.objects.get(user=self.user,programme=self.programme_a).status,'active')

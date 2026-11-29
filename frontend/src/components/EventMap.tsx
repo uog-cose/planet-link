@@ -16,13 +16,14 @@ export type EventMapValue = {
   title?: string;
   locationName?: string;
   pinEnabled?: boolean;
+  future?: boolean;
   status?: string;
   startAt?: string | null;
   endAt?: string | null;
 };
-const pin = (status = "scheduled", enabled = true) =>
+const pin = (status = "scheduled", enabled = true, future = false) =>
   L.divIcon({
-    className: `yq-map-pin ${status} ${enabled ? "" : "disabled"}`,
+    className: `yq-map-pin ${status} ${enabled ? "" : "disabled"} ${future ? "future" : ""}`,
     html: "<span></span>",
     iconSize: [30, 30],
     iconAnchor: [15, 28],
@@ -174,13 +175,13 @@ export function EventMap({
     visibleEvents.forEach((ev) => {
       const isSelected = editable && ev.id === value?.id;
       const mk = L.marker([ev.lat, ev.lng], {
-        icon: pin(ev.status || "scheduled", ev.pinEnabled !== false),
+        icon: pin(ev.status || "scheduled", ev.pinEnabled !== false, ev.future),
         draggable: isSelected,
       }).addTo(m);
       mk.bindPopup(
         `<strong>${safe(ev.title || "Event")}</strong><br/>${safe(ev.locationName || "")}`,
       );
-      if (!editable) mk.on("click", () => onDirections && onDirections());
+      if (!editable && !ev.future && ev.pinEnabled !== false) mk.on("click", () => onDirections && onDirections());
       if (isSelected) {
         selectedMarker.current = mk;
         mk.on("dragend", () => {

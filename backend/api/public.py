@@ -46,7 +46,7 @@ def public_dashboard(request):
     show = {k: bool(cfg.get(k, defaults[k])) for k in defaults}
     supplied_map_token = str(request.GET.get('mapAccess','')).strip().upper()
     map_access_granted = bool(programme and programme.public_map_token and supplied_map_token and supplied_map_token == str(programme.public_map_token or '').upper() and programme.public_map_token_expires_at and programme.public_map_token_expires_at > timezone.now())
-    youth = Profile.objects.filter(role='youth', public_opt_in=True, user__is_active=True, programme=programme) if programme else Profile.objects.none()
+    youth = profiles_in_programme(programme).filter(public_opt_in=True) if programme else Profile.objects.none()
     data = {}
     if show['programme']: data['programme'] = programme.name if programme else 'Youth Quest'
     if show['location']: data['location'] = programme.location if programme else 'Community'
@@ -58,14 +58,14 @@ def public_dashboard(request):
         scoring = programme.group_scoring_config if programme and isinstance(programme.group_scoring_config, dict) else {}
         minimum_group_size = max(1, int(scoring.get('minimum_group_size', 2) or 2))
         for group in groups_qs:
-            visible_members=group.members.filter(role='youth',public_opt_in=True,user__is_active=True,programme=programme)
+            visible_members=group.members.filter(id__in=profiles_in_programme(programme).filter(public_opt_in=True,user__is_active=True).values('id'))
             member_ids=list(visible_members.values_list('id',flat=True))
-            eligible_members=group.members.filter(role='youth',programme=programme)
+            eligible_members=group.members.filter(id__in=profiles_in_programme(programme,include_inactive=True).values('id'))
             if not group.include_inactive_members:
                 eligible_members=eligible_members.filter(user__is_active=True)
             eligible_count=eligible_members.count()
             skills_count=ProfileSkill.objects.filter(profile_id__in=member_ids,completed=True).count() if member_ids else 0
-            achievements_count=ProfileBadge.objects.filter(profile_id__in=member_ids).count() if member_ids else 0
+            achievements_count=ProfileBadge.objects.filter(profile_id__in=member_ids).filter(models.Q(badge__programme=programme) | models.Q(badge__programme__isnull=True)).count() if member_ids else 0
             challenges_count=GameAttempt.objects.filter(profile_id__in=member_ids,status='completed',game__programme=programme).count() if member_ids else 0
             collective_xp=int(group.xp or 0)
             eligible_people=list(eligible_members.only('id'))
@@ -110,7 +110,7 @@ def public_dashboard(request):
             for group in groups_qs:
                 if period == 'overall':
                     period_xp = int(group.xp or 0)
-                    eligible = group.members.filter(role='youth', programme=programme)
+                    eligible = group.members.filter(id__in=profiles_in_programme(programme,include_inactive=True).values('id'))
                     if not group.include_inactive_members:
                         eligible = eligible.filter(user__is_active=True)
                     eligible_people = list(eligible.only('id'))
@@ -172,11 +172,11 @@ def public_dashboard(request):
             high.append({'name':p.gamertag,'xp':xp,'skills':ProfileSkill.objects.filter(profile=p,completed=True).count()})
         data['highRisers'] = sorted(high,key=lambda x:x['xp'],reverse=True)[:5]
     stats = {}
-    if show['skillsCompleted']: stats['skillsCompleted'] = ProfileSkill.objects.filter(completed=True, profile__role='youth', profile__programme=programme).count() if programme else 0
-    if show['challengesCompleted']: stats['challengesCompleted'] = XPTransaction.objects.filter(programme=programme, target__role='youth', target__programme=programme, source__in=['challenge','drawing-game']).count() if programme else 0
+    if show['skillsCompleted']: stats['skillsCompleted'] = ProfileSkill.objects.filter(completed=True, profile__in=profiles_in_programme(programme), skill__programme=programme).count() if programme else 0
+    if show['challengesCompleted']: stats['challengesCompleted'] = XPTransaction.objects.filter(programme=programme, target__in=profiles_in_programme(programme), source__in=['challenge','drawing-game']).count() if programme else 0
     if show['participants']: stats['participants'] = youth.count()
     if show['attendance']:
-        attendance_today=Attendance.objects.filter(session__programme=programme,attendance_date=programme_local_date(programme)).count() if programme else 0
+        attendance_today=Attendance.objects.filter(programme=programme,attendance_date=programme_local_date(programme)).count() if programme else 0
         stats['attendanceToday']=attendance_today
         stats['attendanceRegistered']=youth.count()
         stats['attendanceRate']=round((attendance_today/max(1,youth.count()))*100,1)
@@ -184,7 +184,7 @@ def public_dashboard(request):
         challenge_qs=Challenge.objects.filter(programme=programme) if programme else Challenge.objects.none()
         total_so_far=challenge_qs.filter(models.Q(start_at__isnull=True)|models.Q(start_at__lte=timezone.now())).count()
         active_now=challenge_qs.filter(active=True).filter(models.Q(start_at__isnull=True)|models.Q(start_at__lte=timezone.now())).filter(models.Q(end_at__isnull=True)|models.Q(end_at__gte=timezone.now())).count()
-        completed=GameAttempt.objects.filter(game__programme=programme,status='completed',profile__role='youth',profile__programme=programme).values('game_id').distinct().count() if programme else 0
+        completed=GameAttempt.objects.filter(game__programme=programme,status='completed',profile__in=profiles_in_programme(programme)).values('game_id').distinct().count() if programme else 0
         data['challengeProgress']={'total':total_so_far,'active':active_now,'completed':completed}
     if stats: data['stats'] = stats
     if show['event']:
@@ -232,7 +232,7 @@ def public_points_info(request):
         profile__user__is_active=True, profile__programme__active=True,
         profile__programme__status='active',
     ).first()
-    if not qr:
+    if not qr or not profile_has_active_membership(qr.profile, qr.profile.programme):
         return ok({'detail': 'This public points QR is invalid or no longer active.'}, 404)
     return ok({'gamertag': qr.profile.gamertag, 'programme': qr.profile.programme.name})
 
@@ -284,7 +284,7 @@ def public_points_request(request):
         profile__user__is_active=True, profile__programme__active=True,
         profile__programme__status='active',
     ).first()
-    if not qr:
+    if not qr or not profile_has_active_membership(qr.profile, qr.profile.programme):
         return ok({'detail': 'This public points QR is invalid or no longer active.'}, 404)
     try:
         name = _clean_public_name(body.get('name'))
@@ -307,7 +307,7 @@ def public_points_request(request):
     if recent:
         return ok({'detail': 'A recent submission from this connection is already waiting for review.'}, 429)
     PublicPointRequest.objects.create(
-        target=qr.profile, name=name, organisation=organisation,
+        target=qr.profile, programme=qr.profile.programme, name=name, organisation=organisation,
         comment=comment, rating=rating, submitted_ip_hash=ip_hash,
     )
     for worker_profile in Profile.objects.filter(role__in=['worker','admin'], programme=qr.profile.programme, user__is_active=True):
@@ -323,7 +323,8 @@ def public_theme(request):
     Keep the response deliberately small and disable intermediary caching so a
     newly saved admin theme is picked up on the next page load.
     """
-    programme = Programme.objects.filter(active=True, status='active').order_by('name', 'id').first()
+    actor = profile_for(request)
+    programme = active_programme_for(actor) if actor else Programme.objects.filter(active=True, status='active').order_by('name', 'id').first()
     payload = theme_payload(programme)
     payload['programmeName'] = programme.name if programme else 'Youth Quest'
     response = ok(payload)

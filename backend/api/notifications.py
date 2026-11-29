@@ -106,7 +106,12 @@ def approval_counts(request):
         account_deletions=Profile.objects.filter(deletion_requested=True,programme=programme,user__is_active=True).count()
     elif actor.role=='worker':
         point_awards=PointAwardRequest.objects.filter(status='pending',target__programme=programme,requested_by=request.user).count()
-        public_points=0
+        public_points=PublicPointRequest.objects.filter(
+            status='pending',
+        ).filter(
+            models.Q(programme=programme) |
+            models.Q(programme__isnull=True, target__programme=programme)
+        ).count()
         account_deletions=0
     else:
         point_awards=public_points=account_deletions=0

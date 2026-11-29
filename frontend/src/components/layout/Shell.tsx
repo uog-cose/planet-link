@@ -425,6 +425,8 @@ export function Shell({
   const nav = useNavigate();
   const loc = useLocation();
   const [youthProfile, setYouthProfile] = useState<any>(null);
+  const [programmeOptions, setProgrammeOptions] = useState<any[]>([]);
+  const [selectedProgrammeId, setSelectedProgrammeId] = useState<number | "">("");
   useEffect(() => {
     if (!auth && loc.pathname !== "/login")
       nav("/login", {
@@ -459,6 +461,47 @@ export function Shell({
       window.clearInterval(timer);
     };
   }, [auth?.role, loc.pathname]);
+  useEffect(() => {
+    if (!auth || (auth.role !== "worker" && auth.role !== "admin" && auth.role !== "youth")) {
+      setProgrammeOptions([]);
+      setSelectedProgrammeId("");
+      return;
+    }
+    let alive = true;
+    const loadProgrammes = () => {
+      api<any>("/admin/instances/")
+        .then((response) => {
+          if (!alive) return;
+          const items = Array.isArray(response.items) ? response.items : [];
+          setProgrammeOptions(items.filter((item: any) => item.active && item.status === "active"));
+          setSelectedProgrammeId(response.currentId ? Number(response.currentId) : "");
+        })
+        .catch(() => {
+          if (alive) setProgrammeOptions([]);
+        });
+    };
+    loadProgrammes();
+    window.addEventListener("yq-programme-memberships-changed", loadProgrammes);
+    return () => {
+      alive = false;
+      window.removeEventListener("yq-programme-memberships-changed", loadProgrammes);
+    };
+  }, [auth?.role]);
+  async function switchProgramme(programmeId: number) {
+    if (!programmeId || programmeId === selectedProgrammeId) return;
+    try {
+      await api("/admin/instances/", {
+        method: "POST",
+        body: JSON.stringify({ action: "switch", programmeId }),
+      });
+      setSelectedProgrammeId(programmeId);
+      window.location.reload();
+    } catch (error) {
+      window.dispatchEvent(new CustomEvent("yq-api-error", {
+        detail: { message: error instanceof Error ? error.message : "Unable to switch programme", status: 400, path: loc.pathname },
+      }));
+    }
+  }
   useEffect(() => {
     if (auth?.role !== "youth") return;
     let alive = true;
@@ -568,6 +611,14 @@ export function Shell({
               </h1>
             </div>
             <div className="top-actions mobile-profile-notify">
+              {programmeOptions.length > 1 && (
+                <label className="shell-programme-selector">
+                  <span>Programme</span>
+                  <select aria-label="Select active programme" value={selectedProgrammeId} onChange={(event) => void switchProgramme(Number(event.target.value))}>
+                    {programmeOptions.map((programme) => <option key={programme.id} value={programme.id}>{programme.name}</option>)}
+                  </select>
+                </label>
+              )}
               <NotificationBell label={t("notifications")} />
               <Link
                 className="profile-avatar-link"
@@ -707,6 +758,20 @@ export function Shell({
             <h1>{heading}</h1>
           </div>
           <div className="top-actions">
+            {programmeOptions.length > 1 && (
+              <label className="shell-programme-selector">
+                <span>Programme</span>
+                <select
+                  aria-label="Select active programme"
+                  value={selectedProgrammeId}
+                  onChange={(event) => void switchProgramme(Number(event.target.value))}
+                >
+                  {programmeOptions.map((programme) => (
+                    <option key={programme.id} value={programme.id}>{programme.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             {showPublic && (
               <Link className="public-nav" to="/public">
                 <MapPinned size={17} />
