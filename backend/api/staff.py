@@ -1,4 +1,5 @@
 from datetime import timedelta
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, Sum
 from .common import *
 from core.game_engine import GAME_TYPES, DEFAULT_RANGES, ranges_are_valid
@@ -9,7 +10,7 @@ def worker_participants(request):
     if not require_role(request,["worker","admin"]): return ok({"detail":"Forbidden"},403)
     actor = profile_for(request)
     selected = active_programme_for(actor)
-    group_qs = Group.objects.all().select_related('programme')
+    group_qs = (Group.objects.all() if actor.role == 'admin' else Group.objects.filter(programme=selected)).select_related('programme')
     people_qs = Profile.objects.filter(role="youth").exclude(gamertag='Deleted account').select_related('programme','user').order_by('programme__name','gamertag')
     groups=list(group_qs.annotate(member_count=Count('members',filter=Q(members__role='youth',members__user__is_active=True))).order_by('programme__name','name').values('id','name','programme_id','programme__name','member_count'))
     items=[]
@@ -154,7 +155,7 @@ def staff_accounts(request):
             if len(programmes) != len(programme_ids): return ok({'detail':'One or more selected programmes are unavailable.'},400)
             with transaction.atomic():
                 # Keep the same lock order as XP awards: Profile, membership, then progress.
-                target_profile = Profile.objects.select_for_update(of=('self',)).get(pk=target.profile_id)
+                target_profile = Profile.objects.select_for_update(of=('self',)).get(pk=target.profile.id)
                 existing = {m.programme_id:m for m in ProgrammeMembership.objects.select_for_update().filter(user=target)}
                 for pid, membership in existing.items():
                     if pid not in programme_ids and membership.status == 'active':
@@ -175,7 +176,7 @@ def staff_accounts(request):
                     target_profile.streak=new_progress.streak if new_progress else 0
                     target_profile.attendance_days=new_progress.attendance_days if new_progress else None
                     target_profile.save(update_fields=['programme','current_xp','lifetime_xp','group_xp','level','streak','attendance_days','updated_at'])
-                AuditLog.objects.create(actor=request.user,action='programme_memberships_updated',target=str(target.profile_id),detail={'programmeIds':programme_ids})
+                AuditLog.objects.create(actor=request.user,action='programme_memberships_updated',target=str(target.profile.id),detail={'programmeIds':programme_ids})
             return ok({'ok':True,'programmeIds':programme_ids})
         try:
             programme = Programme.objects.get(id=int(body.get('programmeId')))
@@ -190,7 +191,7 @@ def staff_accounts(request):
             if not programme.active or programme.status != 'active': return ok({'detail':'Archived programmes cannot be restored to active membership.'},400)
             membership.status='active'; membership.archived_at=None; membership.changed_by=request.user; membership.reason=str(body.get('reason','Restored by administrator'))[:240]
         membership.save(update_fields=['status','archived_at','changed_by','reason','updated_at'])
-        AuditLog.objects.create(actor=request.user,programme=programme,action='programme_membership_archived' if membership.status=='archived' else 'programme_membership_restored',target=str(target.profile_id),detail={'userId':target.id,'programmeId':programme.id,'reason':membership.reason})
+        AuditLog.objects.create(actor=request.user,programme=programme,action='programme_membership_archived' if membership.status=='archived' else 'programme_membership_restored',target=str(target.profile.id),detail={'userId':target.id,'programmeId':programme.id,'reason':membership.reason})
         return ok({'ok':True,'status':membership.status,'programmeId':programme.id})
 
     if body.get('action') == 'reassign_programme':
@@ -203,11 +204,11 @@ def staff_accounts(request):
             destination = Programme.objects.get(id=int(body.get('programmeId')), active=True, status='active')
         except (TypeError, ValueError, User.DoesNotExist, Programme.DoesNotExist):
             return ok({'detail':'Select a valid account and active destination programme.'},404)
-        profile = Profile.objects.select_for_update().get(pk=target.profile_id)
-        old_programme_id = profile.programme_id
-        if old_programme_id == destination.id:
-            return ok({'ok':True,'programmeId':destination.id,'detail':'Account is already assigned to this programme.'})
         with transaction.atomic():
+            profile = Profile.objects.select_for_update().get(pk=target.profile.id)
+            old_programme_id = profile.programme_id
+            if old_programme_id == destination.id:
+                return ok({'ok':True,'programmeId':destination.id,'detail':'Account is already assigned to this programme.'})
             if old_programme_id:
                 old_programme = Programme.objects.select_for_update().filter(pk=old_programme_id).first()
                 AttendanceSession.objects.filter(programme_id=old_programme_id, created_by=target, active=True).update(active=False)
@@ -280,7 +281,8 @@ def staff_accounts(request):
     username=str(body.get('username','')).strip(); password=str(body.get('password','')); gamertag=str(body.get('gamertag','Explorer')).strip()[:40] or 'Explorer'; role=str(body.get('role','youth'))
     allowed={'youth'} if actor.role=='worker' else {'youth','worker','admin'}
     if role not in allowed:return ok({'detail':'This role cannot be created by your account'},403)
-    if len(username)<3 or len(password)<10:return ok({'detail':'Username must be at least 3 characters and password at least 10 characters'},400)
+    if len(username)<3 or len(username)>150 or len(password)<10:
+        return ok({'detail':'Username must be 3–150 characters and password at least 10 characters'},400)
     if User.objects.filter(username__iexact=username).exists():return ok({'detail':'Username already exists'},409)
     programme=active_programme_for(actor)
     if not programme:return ok({'detail':'No active programme'},400)
@@ -297,11 +299,20 @@ def staff_accounts(request):
     avatar=str(body.get('avatar','orbit')).strip()[:40]
     allowed_avatars={'orbit','comet','rocket','star','moon','wave','alex','ben','charlie','daniel','ethan','finley','george','henry','jack','logan','ava','bella','chloe','daisy','ella','freya','grace','holly','isabella','sophie'}
     if avatar not in allowed_avatars:return ok({'detail':'Avatar not available'},400)
-    with transaction.atomic():
-        user=User.objects.create_user(username=username,password=password,is_active=True,is_staff=(role=='admin'))
-        Profile.objects.create(user=user,role=role,gamertag=gamertag,programme=programme,avatar=avatar,must_change_password=True)
-        ProgrammeMembership.objects.bulk_create([ProgrammeMembership(user=user,programme=instance,assigned_by=request.user,changed_by=request.user) for instance in programmes])
-    AuditLog.objects.create(actor=request.user,programme=programme,action='account_created',target=str(user.id),detail={'role':role,'programmeIds':programme_ids})
+    try:
+        # Keep the account, profile, memberships and audit record in one commit.
+        # The database uniqueness constraint remains the final guard against two
+        # simultaneous requests creating the same username.
+        with transaction.atomic():
+            user=User.objects.create_user(username=username,password=password,is_active=True,is_staff=(role=='admin'))
+            Profile.objects.create(user=user,role=role,gamertag=gamertag,programme=programme,avatar=avatar,must_change_password=True)
+            ProgrammeMembership.objects.bulk_create([ProgrammeMembership(user=user,programme=instance,assigned_by=request.user,changed_by=request.user) for instance in programmes])
+            AuditLog.objects.create(actor=request.user,programme=programme,action='account_created',target=str(user.id),detail={'role':role,'programmeIds':programme_ids})
+    except IntegrityError:
+        # Most commonly a concurrent account creation won the username race.
+        if User.objects.filter(username__iexact=username).exists():
+            return ok({'detail':'Username already exists'},409)
+        return ok({'detail':'The account could not be created because of a data conflict. Please retry.'},409)
     return ok({'userId':user.id,'username':username,'gamertag':gamertag,'role':role,'programmeIds':programme_ids},201)
 
 @require_http_methods(["GET","POST"])
@@ -312,7 +323,9 @@ def staff_groups(request):
     if not programme and actor.role != 'admin':return ok({'detail':'No active programme'},400)
     if request.method=='GET':
         items=[]
-        group_queryset = Group.objects.all()
+        # Workers may only see groups in their currently selected programme.
+        # Admins retain the cross-programme overview.
+        group_queryset = Group.objects.all() if actor.role == 'admin' else Group.objects.filter(programme=programme)
         for g in group_queryset.prefetch_related('members','programme').order_by('programme__name','name'):
             member_qs=g.members.filter(id__in=profiles_in_programme(g.programme,include_inactive=True).values('id'))
             active_member_qs=member_qs.filter(user__is_active=True)
@@ -340,8 +353,25 @@ def staff_groups(request):
             next_tier=next((x for x in valid_tiers if total<int(x['xp'])),None)
             items.append({'id':g.id,'name':g.name,'canEdit':actor.role=='admin' or (programme and g.programme_id==programme.id),'programmeId':g.programme_id,'programmeName':g.programme.name,'xp':total,'memberIds':member_ids,'memberNames':list(member_qs.values_list('gamertag',flat=True)),'activeMemberCount':active_member_qs.count(),'eligibleMembers':eligible_count,'averageXpPerMember':average_xp,'scoringXp':scoring_xp,'includeInactiveMembers':g.include_inactive_members,'tierTargets':valid_tiers,'nextTier':next_tier,'pointsToNext':max(0,int(next_tier['xp'])-total) if next_tier else 0,'progressPercent':min(100,round(total*100/int(next_tier['xp']))) if next_tier else 100})
         return ok({'items':items,'groupScoringConfig':programme.group_scoring_config if programme else {}})
+    body=parse_json(request) or {}
+    if body.get('action') == 'rename':
+        try: group_id=safe_int(body.get('groupId'),minimum=1)
+        except ValueError: return ok({'detail':'Invalid group'},400)
+        group=(Group.objects.filter(pk=group_id).first() if actor.role=='admin' else Group.objects.filter(pk=group_id,programme=programme).first())
+        if not group: return ok({'detail':'Group not found'},404)
+        new_name=str(body.get('name','')).strip()
+        if not new_name: return ok({'detail':'Group name is required'},400)
+        if len(new_name)>120: return ok({'detail':'Group name must be 120 characters or fewer'},400)
+        with transaction.atomic():
+            group=Group.objects.select_for_update().get(pk=group.pk)
+            previous_name=group.name
+            if previous_name == new_name: return ok({'ok':True,'id':group.id,'name':group.name,'unchanged':True})
+            group.name=new_name
+            group.save(update_fields=['name'])
+            AuditLog.objects.create(actor=request.user,programme=group.programme,action='group_renamed',target=str(group.id),detail={'previousName':previous_name,'newName':new_name})
+        return ok({'ok':True,'id':group.id,'name':group.name})
     if not programme:return ok({'detail':'Select an active programme before creating a group'},400)
-    body=parse_json(request) or {}; name=str(body.get('name','')).strip()[:120]
+    name=str(body.get('name','')).strip()[:120]
     if not name:return ok({'detail':'Group name is required'},400)
     ids=body.get('memberIds',[]) or []
     if not isinstance(ids,list):return ok({'detail':'Member selection must be a list'},400)
@@ -547,35 +577,110 @@ def staff_rewards(request):
         AuditLog.objects.create(actor=request.user,action='scratch_card_deleted',target=str(reward_id),detail={'softDelete':True})
         return ok({'ok':True})
     if body.get('action')=='assign':
-        try: reward=Reward.objects.get(pk=int(body.get('rewardId')),programme=active_programme_for(actor),active=True)
-        except (TypeError,ValueError,Reward.DoesNotExist): return ok({'detail':'Scratch card not found'},404)
-        target_type=str(body.get('targetType','group'))
-        try: target_id=int(body.get('targetId'))
-        except (TypeError,ValueError): return ok({'detail':'Choose a valid player or group'},400)
+        try:
+            reward_id=int(body.get('rewardId'))
+            target_id=int(body.get('targetId'))
+        except (TypeError,ValueError):
+            return ok({'detail':'Choose a valid scratch card and target'},400)
+
         programme=active_programme_for(actor)
+        target_type=str(body.get('targetType','group'))
+
         if target_type=='group':
             target=Group.objects.filter(pk=target_id,programme=programme).first()
-            if not target:return ok({'detail':'Group not found'},404)
-            members=list(target.members.filter(id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id')))
-            if not members:return ok({'detail':'This group has no active young people to receive the scratch card.'},400)
-            if RewardAssignment.objects.filter(reward=reward,active=True,target_group=target).exists(): return ok({'detail':'This scratch card is already assigned to this group'},409)
-            if RewardAssignment.objects.filter(reward=reward,active=True,target_profile__isnull=False,target_profile__groups=target).exists(): return ok({'detail':'This scratch card is already assigned directly to a member of that group'},409)
-            group_assignment=RewardAssignment.objects.create(reward=reward,target_group=target,assigned_by=request.user,active=True)
-            for member in members:
-                RewardAssignment.objects.get_or_create(reward=reward,target_profile=member,active=True,defaults={'assigned_by':request.user})
-                create_notification(profile=member,title='New reward available',body=f'{reward.name} is now available.',kind='reward',url='/rewards')
-            AuditLog.objects.create(actor=request.user,action='scratch_card_assigned',target=str(reward.id),detail={'assignmentId':group_assignment.id,'targetType':'group','targetId':target_id,'updatedCount':len(members)})
-            return ok({'assignmentId':group_assignment.id,'updatedCount':len(members)},201)
-        if target_type=='youth':
+            if not target:
+                return ok({'detail':'Group not found'},404)
+            members=list(target.members.filter(
+                id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id')
+            ))
+            if not members:
+                return ok({'detail':'This group has no active young people to receive the scratch card.'},400)
+
+        elif target_type=='youth':
             target=profiles_in_programme(programme).filter(pk=target_id).first()
-            if not target:return ok({'detail':'Young person not found'},404)
-            if RewardAssignment.objects.filter(reward=reward,active=True,target_profile=target).exists(): return ok({'detail':'This scratch card is already assigned to this young person'},409)
-            if RewardAssignment.objects.filter(reward=reward,active=True,target_group__members=target).exists(): return ok({'detail':'This scratch card is already assigned to this young person through a group'},409)
-            assignment=RewardAssignment.objects.create(reward=reward,target_profile=target,assigned_by=request.user,active=True)
-            create_notification(profile=target,title='New reward available',body=f'{reward.name} is now available.',kind='reward',url='/rewards')
-            AuditLog.objects.create(actor=request.user,action='scratch_card_assigned',target=str(reward.id),detail={'assignmentId':assignment.id,'targetType':'youth','targetId':target_id})
-            return ok({'assignmentId':assignment.id,'updatedCount':1},201)
-        return ok({'detail':'Invalid assignment target'},400)
+            if not target:
+                return ok({'detail':'Young person not found'},404)
+            members=[target]
+
+        else:
+            return ok({'detail':'Invalid assignment target'},400)
+
+        try:
+            with transaction.atomic():
+                locked_reward=Reward.objects.select_for_update().get(
+                    pk=reward_id,programme=programme,active=True
+                )
+
+                # Retire every previous assignment, including the individual
+                # records created for members of a previously assigned group.
+                previous_ids=list(
+                    RewardAssignment.objects.filter(
+                        reward=locked_reward,active=True
+                    ).values_list('id',flat=True)
+                )
+                if previous_ids:
+                    RewardAssignment.objects.filter(
+                        id__in=previous_ids
+                    ).update(active=False)
+
+                if target_type=='group':
+                    assignment=RewardAssignment.objects.create(
+                        reward=locked_reward,
+                        target_group=target,
+                        assigned_by=request.user,
+                        active=True,
+                    )
+                    for member in members:
+                        RewardAssignment.objects.create(
+                            reward=locked_reward,
+                            target_profile=member,
+                            assigned_by=request.user,
+                            active=True,
+                        )
+                        create_notification(
+                            profile=member,
+                            title='New reward available',
+                            body=f'{locked_reward.name} is now available.',
+                            kind='reward',
+                            url='/rewards',
+                        )
+                else:
+                    assignment=RewardAssignment.objects.create(
+                        reward=locked_reward,
+                        target_profile=target,
+                        assigned_by=request.user,
+                        active=True,
+                    )
+                    create_notification(
+                        profile=target,
+                        title='New reward available',
+                        body=f'{locked_reward.name} is now available.',
+                        kind='reward',
+                        url='/rewards',
+                    )
+
+                AuditLog.objects.create(
+                    actor=request.user,
+                    action='scratch_card_reassigned' if previous_ids else 'scratch_card_assigned',
+                    target=str(locked_reward.id),
+                    detail={
+                        'assignmentId':assignment.id,
+                        'targetType':target_type,
+                        'targetId':target_id,
+                        'updatedCount':len(members),
+                        'deactivatedAssignmentIds':previous_ids,
+                    },
+                )
+
+            return ok({
+                'assignmentId':assignment.id,
+                'updatedCount':len(members),
+                'reassigned':bool(previous_ids),
+            },201)
+
+        except Reward.DoesNotExist:
+            return ok({'detail':'Scratch card not found'},404)
+
     if body.get('action')=='unassign':
         try: assignment=RewardAssignment.objects.select_related('target_group','reward').get(pk=int(body.get('assignmentId')),reward__programme=active_programme_for(actor),active=True)
         except (TypeError,ValueError,RewardAssignment.DoesNotExist): return ok({'detail':'Assignment not found'},404)

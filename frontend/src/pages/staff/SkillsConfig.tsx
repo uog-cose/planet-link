@@ -20,6 +20,7 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
   const [loading, setLoading] = useState(true),
     [skillSearch, setSkillSearch] = useState(""),
     [items, setItems] = useState<any[]>([]),
+    [progressItems, setProgressItems] = useState<any[]>([]),
     [youth, setYouth] = useState<any[]>([]),
     [groups, setGroups] = useState<any[]>([]),
     [rewards, setRewards] = useState<any[]>([]),
@@ -80,8 +81,17 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
     const assignedIds = new Set(
       (selectedYouth?.skillIds || []).map((id: number | string) => String(id)),
     );
-    return items.filter((skill) => assignedIds.has(String(skill.id)));
-  }, [items, youth, progress.profileId]);
+    return progressItems.filter(
+      (skill) =>
+        assignedIds.has(String(skill.id)) && !skill.completed,
+    );
+  }, [progressItems, youth, progress.profileId]);
+
+  const selectedProgressSkill = progressSkills.find(
+    (skill) => String(skill.id) === String(progress.skillId),
+  );
+  const savedProgress = Number(selectedProgressSkill?.progress || 0);
+  const skillMilestones = selectedProgressSkill?.milestones || [];
 
   const filteredItems = useMemo(() => {
     const q = skillSearch.trim().toLowerCase();
@@ -429,9 +439,22 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
             <SearchSelect
               label="Young person"
               value={progress.profileId}
-              onChange={(v) =>
-                setProgress({ ...progress, profileId: v, skillId: "" })
-              }
+              onChange={async (v) => {
+                setProgress({ profileId: v, skillId: "", value: 0 });
+                setProgressItems([]);
+                if (!v) return;
+                try {
+                  const result = await api<any>(
+                    `/skills/?profileId=${encodeURIComponent(String(v))}`,
+                  );
+                  setProgressItems(result.items || []);
+                } catch (e) {
+                  show(
+                    e instanceof Error ? e.message : "Unable to load player progress",
+                    "error",
+                  );
+                }
+              }}
               placeholder="Choose"
               searchPlaceholder="Search young person…"
               options={youth.map((x) => ({ value: x.id, label: x.name }))}
@@ -441,9 +464,16 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
               <select
                 value={progress.skillId}
                 disabled={!progress.profileId}
-                onChange={(e) =>
-                  setProgress({ ...progress, skillId: e.target.value })
-                }
+                onChange={(e) => {
+                  const selected = progressSkills.find(
+                    (skill: any) => String(skill.id) === e.target.value,
+                  );
+                  setProgress({
+                    ...progress,
+                    skillId: e.target.value,
+                    value: Number(selected?.progress || 0),
+                  });
+                }}
               >
                 <option value="">
                   {!progress.profileId
@@ -460,19 +490,39 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
               </select>
             </label>
             <label>
-              Progress %
-              <input
-                type="number"
-                min="0"
-                max="100"
-                value={progress.value}
+              Milestone
+              <select
+                value={String(progress.value)}
+                disabled={!progress.skillId}
                 onChange={(e) =>
-                  setProgress({
-                    ...progress,
-                    value: Math.round(Number(e.target.value) || 0) || 0,
-                  })
+                  setProgress({ ...progress, value: Number(e.target.value) })
                 }
-              />
+              >
+                {!skillMilestones.some(
+                  (m: any) => Number(m.progress) === Number(progress.value),
+                ) && (
+                  <option value={String(progress.value)}>
+                    Current progress ({progress.value}%)
+                  </option>
+                )}
+                {skillMilestones
+                  .filter(
+                    (m: any) =>
+                      Number(m.progress) > savedProgress ||
+                      Number(m.progress) === Number(progress.value),
+                  )
+                  .map((m: any) => (
+                    <option key={m.id} value={String(m.progress)}>
+                      {m.name} ({m.progress}%)
+                    </option>
+                  ))}
+                {skillMilestones.length === 0 && (
+                  <option value="0">No milestones configured</option>
+                )}
+              </select>
+              <small>
+                Current saved progress: {savedProgress}%
+              </small>
             </label>
           </div>
           <Button
@@ -488,6 +538,16 @@ export function SkillsConfig({ embedded = false }: { embedded?: boolean }) {
                     progress: Number(progress.value),
                   }),
                 });
+                const refreshed = await api<any>(
+                  `/skills/?profileId=${encodeURIComponent(String(progress.profileId))}`,
+                );
+                const refreshedItems = refreshed.items || [];
+                setProgressItems(refreshedItems);
+                setProgress((current: any) => ({
+                  ...current,
+                  skillId: r.completed ? "" : current.skillId,
+                  value: Number(r.progress ?? current.value),
+                }));
                 show(
                   (r.awarded || []).length
                     ? `Progress saved — ${(r.awarded || []).map((x: any) => `${x.name}: +${x.xp} XP`).join(", ")}`

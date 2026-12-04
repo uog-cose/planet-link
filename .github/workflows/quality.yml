@@ -1,0 +1,84 @@
+name: Youth Quest quality gate
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    env:
+      APP_ENV: local
+      DB_ENGINE: sqlite
+      SECRET_KEY: youth-quest-ci-only-secret-key-not-for-deployment
+      APP_DATA_DIR: /tmp/youth-quest-ci
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      CORS_ORIGINS: http://localhost:5174
+      CSRF_TRUSTED_ORIGINS: http://localhost:5174
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Run backend tests
+        working-directory: backend
+        run: python manage.py test core --verbosity 2
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm install
+      - name: Type-check
+        working-directory: frontend
+        run: npm run lint
+      - name: Production build
+        working-directory: frontend
+        run: npm run build
+
+  end-to-end:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    env:
+      APP_ENV: local
+      DB_ENGINE: sqlite
+      SECRET_KEY: youth-quest-ci-only-secret-key-not-for-deployment
+      APP_DATA_DIR: /tmp/youth-quest-e2e
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      CORS_ORIGINS: http://localhost:5174
+      CSRF_TRUSTED_ORIGINS: http://localhost:5174
+      ENABLE_QUICK_LOGIN: 'true'
+      VITE_ENABLE_QUICK_LOGIN: 'true'
+      VITE_API_URL: /api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install backend dependencies
+        run: |
+          python -m venv backend/.venv
+          backend/.venv/bin/pip install -r backend/requirements.txt
+      - name: Prepare test database and demo accounts
+        working-directory: backend
+        run: |
+          .venv/bin/python manage.py migrate --noinput
+          .venv/bin/python manage.py seed_demo
+      - name: Install frontend dependencies and browser
+        working-directory: frontend
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+      - name: Run Playwright end-to-end suite
+        working-directory: frontend
+        run: npx playwright test

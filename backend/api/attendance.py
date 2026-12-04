@@ -1,4 +1,5 @@
 from .common import *
+from django.db import IntegrityError
 from core.models import EventCheckIn
 from core.services import event_attendance_streak, recalculate_event_attendance_streaks, programme_progress_for
 
@@ -65,30 +66,38 @@ def attendance_scan(request):
         session.save(update_fields=["active"])
         return ok({"detail": "This attendance QR has expired. Ask your youth worker to generate a new one."}, 400)
 
-    from core.services import effective_attendance_days, scheduled_attendance_streak, programme_progress_for
+    from core.services import effective_attendance_days, scheduled_attendance_streak
     allowed_days = effective_attendance_days(profile, programme)
     if today.weekday() not in allowed_days:
         return ok({"detail": "Today is not one of your scheduled attendance days. Ask your youth worker if your schedule needs updating."}, 403)
 
-    with transaction.atomic():
-        profile = Profile.objects.select_for_update().select_related("programme", "user").get(pk=profile.pk)
+    try:
+        with transaction.atomic():
+            profile = Profile.objects.select_for_update(of=("self",)).select_related("programme", "user").get(pk=profile.pk)
+            existing = Attendance.objects.filter(participant=profile, programme=programme, attendance_date=today).first()
+            if existing:
+                return ok({"ok": True, "awarded": 0, "streak": scheduled_attendance_streak(profile, programme, now), "alreadyRecorded": True, "alreadyRewardedToday": True, "detail": "Your attendance for today is already recorded."})
+            Attendance.objects.create(session=session, participant=profile, programme=programme, attendance_date=today)
+            streak = scheduled_attendance_streak(profile, programme, now)
+            multiplier = attendance_streak_multiplier(programme, streak)
+            base = max(0, int(programme.attendance_points or 0))
+            awarded = int(round(base * multiplier)) if base else 0
+            progress = programme_progress_for(profile, programme, lock=True)
+            progress.streak = streak
+            progress.save(update_fields=["streak", "updated_at"])
+            if profile.programme_id == programme.id:
+                profile.streak = streak
+                profile.save(update_fields=["streak", "updated_at"])
+            if awarded:
+                award_xp(target=profile, actor=session.created_by, amount=awarded, source="attendance", reason=f"Scheduled attendance — {streak} assigned attendance days ({multiplier:g}x)", notify=False, programme=programme)
+            AuditLog.objects.create(actor=session.created_by, programme=programme, action="scheduled_qr_attendance_recorded", target=str(profile.id), detail={"attendanceDate": today.isoformat(), "days": allowed_days, "streak": streak, "multiplier": multiplier, "amount": awarded})
+    except IntegrityError:
+        # A second device can scan at the same moment. The unique daily key is
+        # authoritative; treat that collision as an already-completed check-in.
         existing = Attendance.objects.filter(participant=profile, programme=programme, attendance_date=today).first()
-        if existing:
-            return ok({"ok": True, "awarded": 0, "streak": scheduled_attendance_streak(profile, programme, now), "alreadyRecorded": True, "alreadyRewardedToday": True, "detail": "Your attendance for today is already recorded."})
-        Attendance.objects.create(session=session, participant=profile, programme=programme, attendance_date=today)
-        streak = scheduled_attendance_streak(profile, programme, now)
-        multiplier = attendance_streak_multiplier(programme, streak)
-        base = max(0, int(programme.attendance_points or 0))
-        awarded = int(round(base * multiplier)) if base else 0
-        progress = programme_progress_for(profile, programme, lock=True)
-        progress.streak = streak
-        progress.save(update_fields=["streak", "updated_at"])
-        if profile.programme_id == programme.id:
-            profile.streak = streak
-            profile.save(update_fields=["streak", "updated_at"])
-        if awarded:
-            award_xp(target=profile, actor=session.created_by, amount=awarded, source="attendance", reason=f"Scheduled attendance — {streak} assigned attendance days ({multiplier:g}x)", notify=False, programme=programme)
-        AuditLog.objects.create(actor=session.created_by, programme=programme, action="scheduled_qr_attendance_recorded", target=str(profile.id), detail={"attendanceDate": today.isoformat(), "days": allowed_days, "streak": streak, "multiplier": multiplier, "amount": awarded})
+        if not existing:
+            raise
+        return ok({"ok": True, "awarded": 0, "streak": scheduled_attendance_streak(profile, programme, now), "alreadyRecorded": True, "alreadyRewardedToday": True, "detail": "Your attendance for today is already recorded."})
 
     create_notification(profile=profile, title=(f"Attendance +{awarded} XP" if awarded else "Attendance recorded"), body=f"Your scheduled attendance has been recorded. Current streak: {streak}.", kind="attendance", url="/")
     return ok({"ok": True, "awarded": awarded, "streak": streak, "multiplier": multiplier, "alreadyRecorded": True, "alreadyRewardedToday": False, "detail": "Attendance recorded."})
@@ -105,7 +114,7 @@ def attendance_schedule(request):
         return ok({"detail": "No active programme"}, 400)
     if request.method == "GET":
         from core.models import Group
-        from core.services import effective_attendance_days, programme_progress_for
+        from core.services import effective_attendance_days
 
         groups = list(Group.objects.filter(programme=programme).order_by("name"))
         people = list(
@@ -163,7 +172,7 @@ def attendance_schedule(request):
         today = programme_local_date(programme, timezone.now())
         if restore_date > today:
             return ok({"detail": "Attendance cannot be restored for a future date."}, 400)
-        from core.services import effective_attendance_days, scheduled_attendance_streak, programme_progress_for
+        from core.services import effective_attendance_days, scheduled_attendance_streak
         if restore_date.weekday() not in effective_attendance_days(participant, programme, on_date=restore_date):
             return ok({"detail": "That date was not an assigned attendance day."}, 400)
         with transaction.atomic():

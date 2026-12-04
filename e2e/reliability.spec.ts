@@ -128,3 +128,25 @@ test('scratch card setup supports XP-only prizes and no expiry',async({page})=>{
   await page.getByLabel('Never expires').check();
   await expect(page.getByText('This scratch card stays active until staff deactivate or delete it.')).toBeVisible();
 });
+
+test('worker can rename a group from the groups screen', async ({ page }) => {
+  await quickLogin(page, 'worker');
+  const csrf = await page.evaluate(() => document.cookie.split('; ').find(x => x.startsWith('csrftoken='))?.split('=')[1] || '');
+  const created = await page.evaluate(async ({ csrf }) => {
+    const response = await fetch('/api/staff/groups/', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': decodeURIComponent(csrf) },
+      body: JSON.stringify({ name: 'E2E Rename Original', memberIds: [] }),
+    });
+    return { ok: response.ok, body: await response.json() };
+  }, { csrf });
+  expect(created.ok).toBeTruthy();
+
+  await page.goto('/groups');
+  const group = page.getByRole('button', { name: /E2E Rename Original/ });
+  await expect(group).toBeVisible();
+  await group.click();
+  await page.getByRole('textbox', { name: 'Group name for E2E Rename Original' }).fill('E2E Rename Updated');
+  await page.getByRole('button', { name: 'Save group name' }).click();
+  await expect(page.getByRole('button', { name: /E2E Rename Updated/ })).toBeVisible();
+});

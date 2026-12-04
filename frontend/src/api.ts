@@ -49,12 +49,12 @@ async function refreshSessionInternal() {
   return refreshing;
 }
 
-function apiError(message: string, status: number, path?: string) {
-  const err = Object.assign(new Error(message), { status });
+function apiError(message: string, status: number, path?: string, requestId?: string) {
+  const err = Object.assign(new Error(message), { status, requestId });
   if (path !== "/attendance/scan/")
     window.dispatchEvent(
       new CustomEvent("yq-api-error", {
-        detail: { message, status, path: location.pathname },
+        detail: { message, status, path: location.pathname, requestId },
       }),
     );
   return err;
@@ -133,6 +133,7 @@ export async function api<T>(
       await new Promise((resolve) => setTimeout(resolve, 700));
       return api<T>(path, options, true, idempotencyKey);
     }
+    const requestId = r.headers.get("X-Request-ID") || undefined;
     const payload = await r
       .json()
       .catch(() => ({
@@ -141,7 +142,11 @@ export async function api<T>(
             ? "The server could not complete that request."
             : "Request failed",
       }));
-    throw apiError(payload.detail || "Request failed", r.status, path);
+    const detail = payload.detail || "Request failed";
+    const message = r.status >= 500
+      ? `${detail} (HTTP ${r.status}${requestId ? ` · reference ${requestId}` : ""})`
+      : detail;
+    throw apiError(message, r.status, path, requestId);
   }
   const contentType = r.headers.get("content-type") || "";
   if (!contentType.includes("application/json")) {

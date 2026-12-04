@@ -209,7 +209,7 @@ class IdempotencyRecord(models.Model):
 
     class Meta:
         constraints=[models.UniqueConstraint(fields=['user','path','request_key'],name='unique_idempotency_request')]
-        indexes=[models.Index(fields=['user','created_at'])]
+        indexes=[models.Index(fields=['user','created_at'], name='core_idempo_user_id_3b5f9a_idx')]
 
 
 class XPTransaction(models.Model):
@@ -221,6 +221,8 @@ class XPTransaction(models.Model):
     reason=models.CharField(max_length=240)
     created_at=models.DateTimeField(auto_now_add=True)
     immutable_hash=models.CharField(max_length=64,blank=True)
+    class Meta:
+        indexes=[models.Index(fields=['programme', '-created_at'], name='core_xp_prog_created_idx')]
 
 class Badge(models.Model):
     name=models.CharField(max_length=100); description=models.CharField(max_length=200)
@@ -289,7 +291,7 @@ class RewardAssignment(models.Model):
 
     class Meta:
         constraints=[
-            models.CheckConstraint(check=(models.Q(target_profile__isnull=False) | models.Q(target_group__isnull=False)),name='reward_assignment_has_target'),
+            models.CheckConstraint(check=(models.Q(target_group__isnull=False) | models.Q(target_profile__isnull=False)),name='reward_assignment_has_target'),
             models.CheckConstraint(check=~(models.Q(target_profile__isnull=False) & models.Q(target_group__isnull=False)),name='reward_assignment_one_target'),
             models.UniqueConstraint(fields=['reward','target_profile'], condition=models.Q(active=True,target_profile__isnull=False), name='unique_active_reward_profile'),
             models.UniqueConstraint(fields=['reward','target_group'], condition=models.Q(active=True,target_group__isnull=False), name='unique_active_reward_group'),
@@ -298,10 +300,23 @@ class RewardAssignment(models.Model):
 class ScratchClaim(models.Model):
     reward=models.ForeignKey(Reward,on_delete=models.CASCADE,related_name='claims')
     profile=models.ForeignKey(Profile,on_delete=models.CASCADE,related_name='scratch_claims')
+    reward_assignment=models.ForeignKey(
+        RewardAssignment,on_delete=models.SET_NULL,null=True,blank=True,
+        related_name='claims'
+    )
     award_name=models.CharField(max_length=120)
     award_type=models.CharField(max_length=20,default='other')
     amount=models.PositiveIntegerField(default=0)
     claimed_at=models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints=[
+            models.UniqueConstraint(
+                fields=['reward_assignment','profile'],
+                condition=models.Q(reward_assignment__isnull=False),
+                name='uniq_claim_assign_profile',
+            ),
+        ]
 
 class RewardFulfillment(models.Model):
     STATUS_CHOICES=[('pending','Pending'),('fulfilled','Fulfilled')]
@@ -432,6 +447,9 @@ class AuditLog(models.Model):
     detail=models.JSONField(default=dict)
     created_at=models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        indexes=[models.Index(fields=['programme','created_at'], name='audit_prog_created_idx')]
+
     def save(self, *args, **kwargs):
         if self.programme_id is None:
             profile = getattr(self.actor, 'profile', None)
@@ -449,6 +467,9 @@ class RefreshToken(models.Model):
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
     replaced_by = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        indexes=[models.Index(fields=['user','expires_at'], name='refresht_user_exp_idx')]
 
 class PasswordResetQr(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -478,6 +499,9 @@ class DrawingSubmission(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     client_request_id = models.CharField(max_length=64, null=True, blank=True, unique=True)
+
+    class Meta:
+        indexes=[models.Index(fields=['profile','created_at'], name='core_drawin_profile_8e5c3f_idx')]
 
 
 class GameAssignment(models.Model):
@@ -515,7 +539,10 @@ class GameAttempt(models.Model):
     client_duration_ms=models.PositiveIntegerField(null=True,blank=True)
 
     class Meta:
-        indexes=[models.Index(fields=['profile','game','started_at']),models.Index(fields=['assignment','status'])]
+        indexes=[
+            models.Index(fields=['profile','game','started_at'], name='gameat_profile_game_idx'),
+            models.Index(fields=['assignment','status'], name='gameat_assign_status_idx'),
+        ]
 
 
 class PublicPointRequest(models.Model):
@@ -532,6 +559,9 @@ class PublicPointRequest(models.Model):
     created_at=models.DateTimeField(auto_now_add=True)
     reviewed_at=models.DateTimeField(null=True,blank=True)
     submitted_ip_hash=models.CharField(max_length=64,blank=True)
+
+    class Meta:
+        indexes=[models.Index(fields=['target','status','created_at'], name='pubpoint_target_status_idx')]
 
 
 class PointAwardRequest(models.Model):

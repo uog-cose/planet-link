@@ -56,11 +56,6 @@ export function AttendancePanel() {
 
   return (
     <Card className="attendance-qr-card">
-      <span className="eyebrow">{t("checkIn")}</span>
-      <h3>{t("openStaffQr")}</h3>
-      <p className="muted">
-        Generate a secure attendance QR for today. It stays active for up to 60 minutes and can be scanned by everyone assigned to this programme.
-      </p>
 
       {error && (
         <p className="error" role="alert">
