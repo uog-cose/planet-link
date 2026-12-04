@@ -483,7 +483,7 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
               </div>
               <div className="grid-3 scratch-assignment-grid">
                 <SearchSelect
-                  label="Assign to group"
+                  label="Reassign to group"
                   value=""
                   onChange={(v) =>
                     v &&
@@ -494,14 +494,14 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
                         targetType: "group",
                         targetId: Number(v),
                       },
-                      "Scratch card assigned",
+                      "Scratch card reassigned",
                     )
                   }
                   options={groups.map((g) => ({ value: g.id, label: g.name }))}
                   placeholder="Choose group"
                 />
                 <SearchSelect
-                  label="Assign to player"
+                  label="Reassign to young person"
                   value=""
                   onChange={(v) =>
                     v &&
@@ -512,7 +512,7 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
                         targetType: "youth",
                         targetId: Number(v),
                       },
-                      "Scratch card assigned",
+                      "Scratch card reassigned",
                     )
                   }
                   options={youth.map((y) => ({

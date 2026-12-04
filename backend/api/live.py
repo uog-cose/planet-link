@@ -92,6 +92,5 @@ async def live_events(request):
     response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
     response['Pragma'] = 'no-cache'
     response['X-Accel-Buffering'] = 'no'
-    response['Connection'] = 'keep-alive'
     response['Vary'] = 'Cookie'
     return response

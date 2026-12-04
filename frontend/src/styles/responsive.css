@@ -419,7 +419,7 @@
 }
 
 .qr-box svg {
-  width: min(220px, 70vw);
+  /* width: min(220px, 70vw); */
   height: auto;
   max-width: 100%;
   display: block

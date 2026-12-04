@@ -35,7 +35,28 @@ class Command(BaseCommand):
     reward.awards=awards; reward.save(update_fields=['awards'])
   alex_profile=Profile.objects.get(user__username='alex')
   mystery=Reward.objects.get(name='Mystery Box',programme=prog)
-  RewardAssignment.objects.update_or_create(reward=mystery,target_profile=alex_profile,defaults={'assigned_by':User.objects.get(username='worker'),'active':True})
+  worker_user=User.objects.get(username='worker')
+  assignment_qs=RewardAssignment.objects.filter(
+   reward=mystery,
+   target_profile=alex_profile,
+   target_group__isnull=True,
+  ).order_by('-active','-assigned_at','-pk')
+  existing_assignments=list(assignment_qs)
+  if existing_assignments:
+   assignment=existing_assignments[0]
+   duplicate_ids=[item.pk for item in existing_assignments[1:]]
+   if duplicate_ids:
+    RewardAssignment.objects.filter(pk__in=duplicate_ids).update(active=False)
+   assignment.assigned_by=worker_user
+   assignment.active=True
+   assignment.save(update_fields=['assigned_by','active'])
+  else:
+   RewardAssignment.objects.create(
+    reward=mystery,
+    target_profile=alex_profile,
+    assigned_by=worker_user,
+    active=True,
+   )
   # Default demo cooking skill: three practical stages with visible XP/reward milestones.
   alex_profile=Profile.objects.get(user__username='alex')
   worker_user=User.objects.get(username='worker')

@@ -9,7 +9,7 @@ export default defineConfig({
       reuseExistingServer: true,
     },
     {
-      command: "npm run dev -- --host 127.0.0.1",
+      command: "npm run dev -- --host 127.0.0.1 --port 5174",
       url: "http://localhost:5174",
       reuseExistingServer: true,
     },

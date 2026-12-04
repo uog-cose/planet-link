@@ -1673,3 +1673,81 @@ class ProgrammeScopedFoundationTests(TestCase):
         }), content_type='application/json')
         self.assertEqual(response.status_code,200,response.json())
         self.assertEqual(ProgrammeMembership.objects.get(user=self.user,programme=self.programme_a).status,'active')
+
+
+class ReliabilityReleaseOneTests(TestCase):
+    def setUp(self):
+        self.client = Client(enforce_csrf_checks=False)
+        self.programme = Programme.objects.create(name='Reliability programme', location='L')
+        self.other_programme = Programme.objects.create(name='Other reliability programme', location='L')
+        self.worker_user = User.objects.create_user('release-worker', password='YouthQuest123!')
+        self.worker = Profile.objects.create(user=self.worker_user, role='worker', gamertag='Worker', programme=self.programme)
+        self.admin_user = User.objects.create_user('release-admin', password='YouthQuest123!', is_staff=True)
+        self.admin = Profile.objects.create(user=self.admin_user, role='admin', gamertag='Admin', programme=self.programme)
+
+    def login(self, username='release-worker'):
+        response = self.client.post('/api/auth/login/', data=json.dumps({
+            'username': username, 'password': 'YouthQuest123!',
+        }), content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+
+    def test_worker_group_list_is_scoped_to_selected_programme(self):
+        local_group = Group.objects.create(name='Local group', programme=self.programme)
+        foreign_group = Group.objects.create(name='Private other group', programme=self.other_programme)
+        self.login()
+        response = self.client.get('/api/staff/groups/')
+        self.assertEqual(response.status_code, 200)
+        returned_ids = {item['id'] for item in response.json()['items']}
+        self.assertIn(local_group.id, returned_ids)
+        self.assertNotIn(foreign_group.id, returned_ids)
+        participants = self.client.get('/api/worker/participants/')
+        self.assertEqual(participants.status_code, 200, participants.content)
+        participant_group_ids = {item['id'] for item in participants.json()['groups']}
+        self.assertIn(local_group.id, participant_group_ids)
+        self.assertNotIn(foreign_group.id, participant_group_ids)
+
+    def test_worker_can_rename_group_only_in_selected_programme(self):
+        local_group = Group.objects.create(name='Before', programme=self.programme)
+        foreign_group = Group.objects.create(name='Foreign before', programme=self.other_programme)
+        self.login()
+        allowed = self.client.post('/api/staff/groups/', data=json.dumps({
+            'action': 'rename', 'groupId': local_group.id, 'name': 'After',
+        }), content_type='application/json')
+        self.assertEqual(allowed.status_code, 200, allowed.content)
+        local_group.refresh_from_db()
+        self.assertEqual(local_group.name, 'After')
+        self.assertTrue(AuditLog.objects.filter(action='group_renamed', target=str(local_group.id)).exists())
+        denied = self.client.post('/api/staff/groups/', data=json.dumps({
+            'action': 'rename', 'groupId': foreign_group.id, 'name': 'Should not change',
+        }), content_type='application/json')
+        self.assertEqual(denied.status_code, 404)
+        foreign_group.refresh_from_db()
+        self.assertEqual(foreign_group.name, 'Foreign before')
+        self.client.logout()
+        self.login('release-admin')
+        admin_allowed = self.client.post('/api/staff/groups/', data=json.dumps({
+            'action': 'rename', 'groupId': foreign_group.id, 'name': 'Admin renamed this',
+        }), content_type='application/json')
+        self.assertEqual(admin_allowed.status_code, 200, admin_allowed.content)
+        foreign_group.refresh_from_db()
+        self.assertEqual(foreign_group.name, 'Admin renamed this')
+
+    def test_account_creation_writes_profile_membership_and_audit_atomically(self):
+        self.login()
+        response = self.client.post('/api/staff/accounts/', data=json.dumps({
+            'username': 'new-youth-release', 'password': 'StrongYouthPass123!',
+            'gamertag': 'New Explorer', 'role': 'youth',
+        }), content_type='application/json')
+        self.assertEqual(response.status_code, 201, response.content)
+        created = User.objects.get(username='new-youth-release')
+        self.assertEqual(created.profile.gamertag, 'New Explorer')
+        self.assertTrue(ProgrammeMembership.objects.filter(user=created, programme=self.programme, status='active').exists())
+        self.assertTrue(AuditLog.objects.filter(action='account_created', target=str(created.id)).exists())
+
+    def test_account_creation_rejects_username_longer_than_database_limit(self):
+        self.login()
+        response = self.client.post('/api/staff/accounts/', data=json.dumps({
+            'username': 'u' * 151, 'password': 'StrongYouthPass123!',
+            'gamertag': 'Too Long', 'role': 'youth',
+        }), content_type='application/json')
+        self.assertEqual(response.status_code, 400)

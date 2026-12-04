@@ -11,6 +11,7 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
   const [youth, setYouth] = useState<any[]>([]);
   const [playerQuery, setPlayerQuery] = useState("");
   const [name, setName] = useState("");
+  const [renameDraft, setRenameDraft] = useState<Record<number, string>>({});
   const [tierDraft, setTierDraft] = useState<
     Record<number, { name: string; xp: string; prize: string }[]>
   >({});
@@ -93,6 +94,24 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
         e instanceof Error ? e.message : "Unable to save group membership",
         "error",
       );
+    }
+  }
+  async function rename(g: any) {
+    const nextName = (renameDraft[g.id] ?? g.name).trim();
+    if (!nextName) {
+      show("Enter a group name before saving.", "error");
+      return;
+    }
+    try {
+      const result = await api<{ name: string }>("/staff/groups/", {
+        method: "POST",
+        body: JSON.stringify({ action: "rename", groupId: g.id, name: nextName }),
+      });
+      setGroups((items) => items.map((item) => item.id === g.id ? { ...item, name: result.name } : item));
+      setRenameDraft((draft) => ({ ...draft, [g.id]: result.name }));
+      show("Group renamed.", "success");
+    } catch (e) {
+      show(e instanceof Error ? e.message : "Unable to rename group", "error");
     }
   }
   return (
@@ -255,6 +274,26 @@ export function Groups({ embedded = false }: { embedded?: boolean }) {
               </button>
               {isOpen && (
                 <div className="group-compact-body">
+                  {g.canEdit && (
+                    <div className="group-scoring-setting">
+                      <label>
+                        Group name
+                        <input
+                          aria-label={`Group name for ${g.name}`}
+                          maxLength={120}
+                          value={renameDraft[g.id] ?? g.name}
+                          onChange={(e) => setRenameDraft((draft) => ({ ...draft, [g.id]: e.target.value }))}
+                        />
+                      </label>
+                      <Button
+                        icon={Save}
+                        onClick={() => rename(g)}
+                        disabled={!(renameDraft[g.id] ?? g.name).trim() || (renameDraft[g.id] ?? g.name).trim() === g.name}
+                      >
+                        Save group name
+                      </Button>
+                    </div>
+                  )}
                   <div className="group-scoring-setting">
                     <Toggle
                       checked={Boolean(g.includeInactiveMembers)}

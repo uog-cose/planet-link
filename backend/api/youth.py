@@ -361,6 +361,17 @@ def skills(request):
         if actor.role=='youth':
             assigned_ids=set(SkillAssignment.objects.filter(active=True).filter(models.Q(target_profile=actor)|models.Q(target_group__members=actor,target_group__programme=programme)).values_list('skill_id',flat=True))
             return ok({'items':[serialize(x,actor) for x in qs if x.id in assigned_ids]})
+
+        progress_target = None
+        requested_profile_id = request.GET.get('profileId')
+        if requested_profile_id:
+            try:
+                progress_target = profiles_in_programme(programme).get(
+                    id=int(requested_profile_id)
+                )
+            except (TypeError, ValueError, Profile.DoesNotExist):
+                return ok({'detail': 'Young person not found'}, 404)
+
         rewards = list(
             Reward.objects.filter(programme=programme, active=True)
             .order_by('name')
@@ -390,7 +401,7 @@ def skills(request):
                     assigned_by_profile.setdefault(profile_id, set()).add(skill_id)
 
         return ok({
-            'items': [serialize(x) for x in qs],
+            'items': [serialize(x, progress_target) for x in qs],
             'youth': [
                 {
                     'id': p.id,
@@ -531,9 +542,23 @@ def rewards(request):
     for r in qs:
         awards=r.awards if isinstance(r.awards,list) else []
         available=sum(max(0,int(a.get('remaining',1 if 'remaining' not in a else 0) or 0)) for a in awards if isinstance(a,dict) and a.get('available',True) and str(a.get('name','')).strip())
-        assigned=RewardAssignment.objects.filter(reward=r,active=True).filter(models.Q(target_profile=p)|models.Q(target_group__members=p)).exists()
-        # Scratch cards are intentionally assignment-based: an unassigned card is not shown to players.
-        if assigned and (available or int(r.fallback_xp or 0) > 0) and not ScratchClaim.objects.filter(reward=r,profile=p).exists():
+        # Prefer the direct assignment created for this player. Group
+        # assignments remain supported as a fallback.
+        assignment=RewardAssignment.objects.filter(
+            reward=r,active=True,target_profile=p
+        ).order_by('-assigned_at','-pk').first()
+        if not assignment:
+            assignment=RewardAssignment.objects.filter(
+                reward=r,active=True,target_group__members=p
+            ).order_by('-assigned_at','-pk').first()
+
+        # A previous claim consumes only its own assignment, not future
+        # assignments of the same reward.
+        if (
+            assignment
+            and (available or int(r.fallback_xp or 0) > 0)
+            and not ScratchClaim.objects.filter(reward_assignment=assignment,profile=p).exists()
+        ):
             items.append({'id':r.id,'name':r.name,'description':r.description,'cost_xp':r.cost_xp,'awardCount':available,'fallbackXp':r.fallback_xp,'end_at':r.end_at})
     return ok({'items':items})
 
@@ -552,9 +577,18 @@ def scratch_claim(request):
             .filter(models.Q(start_at__isnull=True)|models.Q(start_at__lte=now))
             .filter(models.Q(end_at__isnull=True)|models.Q(end_at__gte=now)).first())
         if not reward:return ok({'detail':'Scratch card is not active'},400)
-        assigned=RewardAssignment.objects.filter(reward=reward,active=True).filter(models.Q(target_profile=p)|models.Q(target_group__members=p)).exists()
-        if not assigned:return ok({'detail':'This scratch card is not assigned to you or your group'},403)
-        if ScratchClaim.objects.filter(reward=reward,profile=p).exists():return ok({'detail':'You have already claimed this scratch card'},409)
+        assignment=RewardAssignment.objects.select_for_update(of=("self",)).filter(
+            reward=reward,active=True,target_profile=p
+        ).order_by('-assigned_at','-pk').first()
+        if not assignment:
+            assignment=RewardAssignment.objects.select_for_update(of=("self",)).filter(
+                reward=reward,active=True,target_group__members=p
+            ).order_by('-assigned_at','-pk').first()
+
+        if not assignment:
+            return ok({'detail':'This scratch card is not assigned to you or your group'},403)
+        if ScratchClaim.objects.filter(reward_assignment=assignment,profile=p).exists():
+            return ok({'detail':'You have already claimed this assignment'},409)
         awards=reward.awards if isinstance(reward.awards,list) else []
         available=[]
         for a in awards:
@@ -586,7 +620,7 @@ def scratch_claim(request):
             except (TypeError,ValueError): amount=0
             award['remaining']=max(0,int(award.get('remaining',0) or 0)-1)
             reward.awards=awards; reward.save(update_fields=['awards'])
-        claim=ScratchClaim.objects.create(reward=reward,profile=p,award_name=award_name,award_type=award_type,amount=amount)
+        claim=ScratchClaim.objects.create(reward=reward,profile=p,reward_assignment=assignment,award_name=award_name,award_type=award_type,amount=amount)
         if amount:
             award_xp(target=p,actor=request.user,amount=amount,source='scratch-card',reason=f'Scratch card: {award_name}',notify=False,programme=reward.programme)
         reward_title='Scratch card reward'

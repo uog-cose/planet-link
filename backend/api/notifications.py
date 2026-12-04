@@ -222,5 +222,4 @@ async def notification_events(request):
     response = StreamingHttpResponse(stream(), content_type="text/event-stream")
     response["Cache-Control"] = "no-cache, no-store, no-transform"
     response["X-Accel-Buffering"] = "no"
-    response["Connection"] = "keep-alive"
     return response

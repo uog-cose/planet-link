@@ -6066,7 +6066,7 @@ textarea:focus-visible {
 
 .scratch-canvas {
   width: 100%;
-  max-width: none;
+  /* max-width: none; */
   height: auto;
   aspect-ratio: 360/190;
   border-radius: 16px;
@@ -6075,7 +6075,8 @@ textarea:focus-visible {
   user-select: none;
   -webkit-touch-callout: none;
   overscroll-behavior: contain;
-  cursor: grab
+  cursor: grab;
+  margin: 0 auto;
 }
 
 .scratch-canvas:active {
