@@ -10,7 +10,6 @@ import {
   MapPinned,
   Sparkles,
   Star,
-  Trophy,
   Users,
   WifiOff,
   CheckCircle2,
@@ -24,6 +23,7 @@ import { useLiveDashboard } from "../../hooks/useLiveDashboard";
 import { Card, Pill } from "../../components/ui";
 import { Loading } from "../../components/feedback/Loading";
 import { PointsQrCard } from "../../components/points/PointsQrCard";
+import { FrogMilestoneTrack } from "../../components/FrogMilestoneTrack";
 import { EventMap } from "../../components/EventMap";
 import { t } from "../../i18n";
 
@@ -194,15 +194,6 @@ export function YouthDashboard() {
       <Loading />
     );
 
-  const configuredMilestones = Array.isArray(data.programme?.milestones)
-    ? data.programme.milestones
-    : Array.isArray(data.awards)
-      ? data.awards
-      : [];
-  const milestones = configuredMilestones.filter(
-    (m: any) => m && String(m.tier || "").trim() && Number(m.xp) > 0,
-  );
-  const lifetime = Number(data.profile?.lifetimeXp || 0);
   const target = Math.max(
     1,
     Number(
@@ -260,27 +251,7 @@ export function YouthDashboard() {
   const teamMilestonesDone = teamMilestones.filter(
     (milestone: any) => milestone.unlocked,
   ).length;
-  const sortedMilestones = [...milestones].sort(
-    (a: any, b: any) => Number(a.xp || 0) - Number(b.xp || 0),
-  );
-  const nextMilestone = sortedMilestones.find(
-    (m: any) => Number(m.xp || 0) > lifetime,
-  ) || null;
-  const personalTarget = Math.max(1, Number(nextMilestone?.xp || target));
-  const personalBase = sortedMilestones
-    .filter((m: any) => Number(m.xp || 0) < personalTarget)
-    .reduce((v: number, m: any) => Math.max(v, Number(m.xp || 0)), 0);
-  const personalProgress = Math.max(
-    0,
-    Math.min(
-      100,
-      ((lifetime - personalBase) / Math.max(1, personalTarget - personalBase)) *
-        100,
-    ),
-  );
-  const doneCount = milestones.filter(
-    (m: any) => lifetime >= Number(m.xp || 0),
-  ).length;
+
 
   return (
     <div
@@ -366,95 +337,10 @@ export function YouthDashboard() {
         </section>
 
         <section className="yq-kid-score-grid" aria-label="Your progress">
-          <article className="yq-kid-score-card yq-kid-score-you">
-            <div className="yq-kid-score-top">
-              <span className="yq-kid-score-icon yq-kid-score-medal">
-                <img src="/quest-media/themes/rewards/medal.png" alt="" />
-              </span>
-              <span className="yq-kid-chip">Individual score</span>
-            </div>
-            <strong className="yq-kid-big-number">
-              {lifetime.toLocaleString()} <small>XP</small>
-            </strong>
-            <p>Every challenge helps you level up!</p>
-            <div className="yq-kid-bar-labels">
-              <span>
-                {nextMilestone
-                  ? `${Math.max(0, Number(nextMilestone.xp) - lifetime).toLocaleString()} XP to ${String(nextMilestone.tier || "your next reward").toLowerCase()}`
-                  : "All quest milestones unlocked!"}
-              </span>
-              <b>
-                {lifetime.toLocaleString()} / {personalTarget.toLocaleString()}{" "}
-                XP
-              </b>
-            </div>
-            <div
-              className="yq-kid-bar"
-              role="progressbar"
-              aria-label={`Progress to ${String(nextMilestone?.tier || "next reward")}`}
-              aria-valuemin={0}
-              aria-valuemax={personalTarget}
-              aria-valuenow={Math.min(lifetime, personalTarget)}
-            >
-              <span style={{ width: `${personalProgress}%` }} />
-            </div>
-            <div
-              className="yq-kid-inline-quest"
-              aria-label="Your XP milestones"
-            >
-              <div className="yq-kid-inline-quest-head">
-                <span>
-                  <Target size={14} /> YOUR QUEST MAP
-                </span>
-                <b>
-                  {milestones.length ? `${doneCount}/${milestones.length} unlocked` : "Not configured"}
-                </b>
-              </div>
-              <div className="yq-kid-inline-track">
-                {milestones.length ? [...milestones]
-                  .sort(
-                    (a: any, b: any) => Number(a.xp || 0) - Number(b.xp || 0),
-                  )
-                  .filter((m: any) => Number(m.xp || 0) > 0)
-                  .map((m: any, i: number, stops: any[]) => {
-                    const need = Number(m.xp || 0);
-                    const done = lifetime >= need;
-                    return (
-                      <div
-                        className={`yq-kid-inline-stop ${done ? "is-done" : ""}`}
-                        key={`${m.tier || i}-${m.xp}`}
-                      >
-                        <span
-                          className="yq-kid-inline-dot"
-                          style={{
-                            color: String(
-                              m.color ||
-                                m.colour ||
-                                m.themeColor ||
-                                "var(--accent)",
-                            ),
-                          }}
-                        >
-                          <Trophy size={15} />
-                        </span>
-                        <span className="yq-kid-inline-label">
-                          <b>
-                            {String(m.tier || `Stop ${i + 1}`)}
-                          </b>
-                          <small>{need.toLocaleString()} XP</small>
-                        </span>
-                      </div>
-                    );
-                  }) : <p className="muted">Your youth worker or administrator has not configured any milestones yet.</p>}
-              </div>
-              {milestones.length > 0 && !nextMilestone && (
-                <div className="yq-kid-next-prize">
-                  <CheckCircle2 size={14} />
-                  <span><b>All configured milestones reached!</b> Amazing work!</span>
-                </div>
-              )}
-            </div>
-          </article>
+          <FrogMilestoneTrack
+            currentXp={Number(data.profile?.currentXp ?? 0)}
+            awards={Array.isArray(data.awards) ? data.awards : []}
+          />
           <article className="yq-kid-score-card yq-kid-score-team">
             <div className="yq-kid-score-top">
               <span className="yq-kid-score-icon yq-kid-score-trophy">
