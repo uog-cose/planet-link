@@ -1,0 +1,231 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, Crosshair, LockKeyhole, Target, Trophy } from "lucide-react";
+import "./GroupFrogMilestoneTrack.css";
+
+export type GroupMilestone = {
+  name?: string | null;
+  xp?: number | string | null;
+  prize?: string | null;
+  unlocked?: boolean;
+};
+
+type Props = {
+  groupName: string;
+  currentXp: number;
+  milestones: readonly GroupMilestone[];
+};
+
+type Stop = {
+  name: string;
+  threshold: number;
+  prize: string;
+  key: string;
+  bottom: number;
+};
+
+const TRACK_MIN_HEIGHT = 560;
+const TRACK_TOP_PADDING = 76;
+const TRACK_BOTTOM_PADDING = 82;
+const MIN_STOP_SPACING = 88;
+
+function toNonNegativeNumber(value: unknown): number {
+  const parsed = typeof value === "number" || typeof value === "string" ? Number(value) : 0;
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+}
+
+function formatXp(value: number): string {
+  return Math.round(value).toLocaleString();
+}
+
+/**
+ * A read-only team progression track. All XP thresholds and milestone copy are
+ * supplied by the dashboard API; this component never creates or persists XP.
+ */
+export function GroupFrogMilestoneTrack({
+  groupName,
+  currentXp,
+  milestones,
+}: Props) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const squadRef = useRef<HTMLDivElement>(null);
+  const previousXpRef = useRef(toNonNegativeNumber(currentXp));
+  const [isJumping, setIsJumping] = useState(false);
+  const xp = toNonNegativeNumber(currentXp);
+
+  const stops = useMemo<Stop[]>(() => {
+    const normalized = (Array.isArray(milestones) ? milestones : [])
+      .map((milestone, index) => ({
+        name: String(milestone?.name || `Milestone ${index + 1}`).trim(),
+        threshold: toNonNegativeNumber(milestone?.xp),
+        prize: String(milestone?.prize || "").trim(),
+        key: `${String(milestone?.name || "milestone")}-${toNonNegativeNumber(milestone?.xp)}-${index}`,
+      }))
+      .filter((milestone) => milestone.threshold > 0 && milestone.name.length > 0)
+      .sort((a, b) => a.threshold - b.threshold);
+
+    const usableHeight = Math.max(
+      TRACK_MIN_HEIGHT - TRACK_TOP_PADDING - TRACK_BOTTOM_PADDING,
+      normalized.length * MIN_STOP_SPACING,
+    );
+
+    // Keep gates evenly spaced even when the configured XP thresholds are not.
+    // The squad position below interpolates between the actual threshold values.
+    return normalized.map((milestone, index) => ({
+      ...milestone,
+      bottom: TRACK_BOTTOM_PADDING + ((index + 1) / normalized.length) * usableHeight,
+    }));
+  }, [milestones]);
+
+  const maxThreshold = stops[stops.length - 1]?.threshold || 1;
+  const usableHeight = Math.max(
+    TRACK_MIN_HEIGHT - TRACK_TOP_PADDING - TRACK_BOTTOM_PADDING,
+    stops.length * MIN_STOP_SPACING,
+  );
+  const trackHeight = TRACK_TOP_PADDING + usableHeight + TRACK_BOTTOM_PADDING;
+  const squadBottom = useMemo(() => {
+    if (!stops.length) return TRACK_BOTTOM_PADDING;
+    for (let index = 0; index < stops.length; index += 1) {
+      const next = stops[index];
+      if (xp < next.threshold) {
+        const previous = index > 0 ? stops[index - 1] : null;
+        const previousXp = previous?.threshold ?? 0;
+        const previousBottom = previous?.bottom ?? TRACK_BOTTOM_PADDING;
+        const fraction = (xp - previousXp) / (next.threshold - previousXp);
+        return previousBottom + fraction * (next.bottom - previousBottom);
+      }
+    }
+    // At an exact duplicate threshold, place the squad beyond every gate
+    // unlocked at that same threshold. XP above the final gate stays at the top.
+    return stops[stops.length - 1].bottom;
+  }, [stops, xp]);
+  const unlockedCount = stops.filter((stop) => xp >= stop.threshold).length;
+  const nextStop = stops.find((stop) => xp < stop.threshold);
+  const progressPercent = stops.length ? Math.min(100, Math.round((xp / maxThreshold) * 100)) : 0;
+
+  const centerOnSquad = useCallback((behavior?: ScrollBehavior) => {
+    const viewport = scrollRef.current;
+    const squad = squadRef.current;
+    if (!viewport || !squad) return;
+    const target = squad.offsetTop - viewport.clientHeight * 0.62;
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    viewport.scrollTo({
+      top: Math.max(0, Math.min(target, viewport.scrollHeight - viewport.clientHeight)),
+      behavior: behavior || (reducedMotion ? "auto" : "smooth"),
+    });
+  }, []);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => centerOnSquad("auto"));
+    return () => window.cancelAnimationFrame(frame);
+  }, [centerOnSquad, xp, trackHeight]);
+
+  useEffect(() => {
+    if (previousXpRef.current === xp) return;
+    previousXpRef.current = xp;
+    setIsJumping(true);
+    const timeout = window.setTimeout(() => setIsJumping(false), 900);
+    return () => window.clearTimeout(timeout);
+  }, [xp]);
+
+  return (
+    <section className="yq-group-frog" aria-label={`${groupName} group quest map`}>
+      <div className="yq-group-frog-banner">
+        <span aria-hidden="true">🦊 🐸 🐼</span>
+        <strong>{groupName} Team Quest</strong>
+      </div>
+
+      <div className="yq-group-frog-heading">
+        <div>
+          <span className="yq-kid-eyebrow"><Target size={14} aria-hidden="true" /> GROUP QUEST MAP</span>
+          <h3>Climb the trail together</h3>
+        </div>
+        <span className="yq-group-frog-count">
+          {stops.length ? `${unlockedCount}/${stops.length} unlocked` : "Not configured"}
+        </span>
+      </div>
+
+      {stops.length > 0 ? (
+        <>
+          <div className="yq-group-frog-stats" aria-label={`${formatXp(xp)} group XP, ${progressPercent}% of the configured milestone track`}>
+            <span><strong>{formatXp(xp)}</strong> group XP</span>
+            <span><strong>{progressPercent}%</strong> of milestone track</span>
+          </div>
+          <div className="yq-group-frog-viewport">
+            <button
+              type="button"
+              className="yq-group-frog-recenter"
+              onClick={() => centerOnSquad()}
+              aria-label="Center the view on your team"
+            >
+              <Crosshair size={15} /> <span>Find team</span>
+            </button>
+            <div
+              className="yq-group-frog-scroll"
+              ref={scrollRef}
+              tabIndex={0}
+              aria-label="Scrollable group milestone track"
+            >
+              <div className="yq-group-frog-track" style={{ height: `${trackHeight}px` }}>
+                <div className="yq-group-frog-lane" aria-hidden="true" />
+                <div className="yq-group-frog-start" style={{ bottom: `${TRACK_BOTTOM_PADDING - 8}px` }}>
+                  <span aria-hidden="true">🚦</span><strong>TEAM START</strong><small>0 XP</small>
+                </div>
+                {stops.map((stop, index) => {
+                  const isUnlocked = xp >= stop.threshold;
+                  return (
+                    <div
+                      className={`yq-group-frog-gate${isUnlocked ? " is-unlocked" : ""}`}
+                      key={stop.key}
+                      role="group"
+                      style={{ bottom: `${stop.bottom}px` }}
+                      aria-label={`${stop.name}, ${formatXp(stop.threshold)} group XP, ${isUnlocked ? "unlocked" : "locked"}`}
+                    >
+                      <span className="yq-group-frog-gate-icon" aria-hidden="true">
+                        {isUnlocked ? <CheckCircle2 size={17} /> : <LockKeyhole size={16} />}
+                      </span>
+                      <span className="yq-group-frog-gate-copy">
+                        <strong>{stop.name}</strong>
+                        {stop.prize ? <small>{stop.prize}</small> : null}
+                      </span>
+                      <strong className="yq-group-frog-gate-xp">{formatXp(stop.threshold)} XP</strong>
+                      <span className="yq-group-frog-gate-number" aria-hidden="true">{index + 1}</span>
+                    </div>
+                  );
+                })}
+                <div
+                  ref={squadRef}
+                  className={`yq-group-frog-squad${isJumping ? " is-jumping" : ""}`}
+                  style={{ bottom: `${squadBottom}px` }}
+                  role="img"
+                  aria-label={`Team position: ${formatXp(xp)} group XP`}
+                >
+                  <span className="yq-group-frog-friend friend-one" aria-hidden="true">🦊</span>
+                  <span className="yq-group-frog-friend friend-two" aria-hidden="true">🐸</span>
+                  <span className="yq-group-frog-friend friend-three" aria-hidden="true">🐼</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="yq-group-frog-footer" aria-live="polite">
+            {nextStop ? (
+              <><Trophy size={16} aria-hidden="true" /><span><strong>{formatXp(nextStop.threshold - xp)} XP to go</strong> until {nextStop.name}</span></>
+            ) : (
+              <><CheckCircle2 size={16} aria-hidden="true" /><span><strong>Every group milestone unlocked!</strong> Brilliant teamwork!</span></>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="yq-group-frog-empty">
+          <div className="yq-group-frog-empty-squad" aria-hidden="true">🦊　🐸　🐼</div>
+          <div>
+            <strong>Your team adventure is ready!</strong>
+            <p>Your youth worker or administrator has not configured any group milestones yet. Your group's XP is still being tracked.</p>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+
+export default GroupFrogMilestoneTrack;

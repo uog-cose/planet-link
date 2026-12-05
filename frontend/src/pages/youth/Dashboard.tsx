@@ -16,7 +16,6 @@ import {
   LockKeyhole,
   CalendarCheck,
   Zap,
-  Target,
 } from "lucide-react";
 import { api } from "../../api";
 import { useLiveDashboard } from "../../hooks/useLiveDashboard";
@@ -24,6 +23,7 @@ import { Card, Pill } from "../../components/ui";
 import { Loading } from "../../components/feedback/Loading";
 import { PointsQrCard } from "../../components/points/PointsQrCard";
 import { FrogMilestoneTrack } from "../../components/FrogMilestoneTrack";
+import { GroupFrogMilestoneTrack } from "../../components/GroupFrogMilestoneTrack";
 import { EventMap } from "../../components/EventMap";
 import { t } from "../../i18n";
 
@@ -208,7 +208,10 @@ export function YouthDashboard() {
   const event = data.currentEvent || data.nextEvent || null;
   const selectedEventId = event?.id;
   const mapEvents = (data.events || [])
-    .filter((x: any) => !["ended", "cancelled"].includes(String(x.status || "").toLowerCase()))
+    .filter(
+      (x: any) =>
+        !["ended", "cancelled"].includes(String(x.status || "").toLowerCase()),
+    )
     .filter((x: any) => !x.endAt || Date.parse(x.endAt) > Date.now())
     .map((x: any) => ({
       ...x,
@@ -236,7 +239,10 @@ export function YouthDashboard() {
   } as CSSProperties;
 
   const team = (data.groups || [])[0];
-  const teamXp = Number(data.profile?.groupXp ?? team?.xp ?? 0);
+  // Group milestones are configured against this group’s collective XP, not the
+  // profile-level aggregate (which may combine contributions across groups).
+  const teamXpValue = Number(team?.xp ?? data.profile?.groupXp ?? 0);
+  const teamXp = Number.isFinite(teamXpValue) ? Math.max(0, teamXpValue) : 0;
   const teamTarget = Math.max(1, Number(team?.targetXp || target));
   const teamAverageXp = Number(team?.averageXpPerMember ?? 0);
   const teamProgress = Math.max(
@@ -248,10 +254,6 @@ export function YouthDashboard() {
         (a: any, b: any) => Number(a.xp || 0) - Number(b.xp || 0),
       )
     : [];
-  const teamMilestonesDone = teamMilestones.filter(
-    (milestone: any) => milestone.unlocked,
-  ).length;
-
 
   return (
     <div
@@ -362,7 +364,8 @@ export function YouthDashboard() {
               aria-label="Your team's quest goal progress"
               aria-valuemin={0}
               aria-valuemax={teamTarget}
-              aria-valuenow={Math.min(teamXp, teamTarget)}
+              aria-valuenow={Math.min(teamAverageXp, teamTarget)}
+              aria-valuetext={`${Math.round(teamAverageXp).toLocaleString()} average XP per eligible member, ${Math.round(teamProgress)}% complete`}
             >
               <span style={{ width: `${teamProgress}%` }} />
             </div>
@@ -379,51 +382,11 @@ export function YouthDashboard() {
               </span>
             </div>
 
-            <div className="yq-kid-inline-quest" aria-label="Your group XP milestones">
-              <div className="yq-kid-inline-quest-head">
-                <span>
-                  <Target size={14} /> GROUP QUEST MAP
-                </span>
-                <b>
-                  {teamMilestones.length
-                    ? `${teamMilestonesDone}/${teamMilestones.length} unlocked`
-                    : "Not configured"}
-                </b>
-              </div>
-              <div className="yq-kid-inline-track">
-                {teamMilestones.length ? (
-                  teamMilestones.map((milestone: any, index: number) => (
-                    <div
-                      className={`yq-kid-inline-stop ${milestone.unlocked ? "is-done" : ""}`}
-                      key={`${milestone.name}-${milestone.xp}-${index}`}
-                    >
-                      <span className="yq-kid-inline-dot">
-                        {milestone.unlocked
-                          ? <CheckCircle2 size={15} />
-                          : <LockKeyhole size={15} />}
-                      </span>
-                      <span className="yq-kid-inline-label">
-                        <b>{milestone.name}</b>
-                        <small>
-                          {Number(milestone.xp).toLocaleString()} group XP
-                          {milestone.prize ? ` · ${milestone.prize}` : ""}
-                        </small>
-                      </span>
-                    </div>
-                  ))
-                ) : (
-                  <p className="muted">
-                    Your youth worker or administrator has not configured any group milestones yet.
-                  </p>
-                )}
-              </div>
-              {teamMilestones.length > 0 && teamMilestonesDone === teamMilestones.length && (
-                <div className="yq-kid-next-prize">
-                  <CheckCircle2 size={14} />
-                  <span><b>All group milestones reached!</b> Amazing teamwork!</span>
-                </div>
-              )}
-            </div>
+            <GroupFrogMilestoneTrack
+              groupName={String(team?.name || "Your team")}
+              currentXp={teamXp}
+              milestones={teamMilestones}
+            />
           </article>
         </section>
 
@@ -496,7 +459,12 @@ export function YouthDashboard() {
                 <Flame size={30} />
               </div>
               <div>
-                <strong>{data.onsiteAttendanceStreak?.current || data.profile?.streak || 0} day check-in streak</strong>
+                <strong>
+                  {data.onsiteAttendanceStreak?.current ||
+                    data.profile?.streak ||
+                    0}{" "}
+                  day check-in streak
+                </strong>
                 <span>
                   {data.onsiteAttendanceStreak?.hasAttendedToday
                     ? "Today's attendance check-in is counted. Great work!"
@@ -510,23 +478,36 @@ export function YouthDashboard() {
             <div className="yq-kid-streak-extra">
               <div>
                 <strong>Daily login</strong>
-                <b>{data.loginStreak?.current || 0} day{data.loginStreak?.current === 1 ? "" : "s"}</b>
+                <b>
+                  {data.loginStreak?.current || 0} day
+                  {data.loginStreak?.current === 1 ? "" : "s"}
+                </b>
                 <span>
-                  {data.loginStreak?.enabled === false
-                    ? "Daily login rewards are currently paused."
-                    : <>
-                        {data.loginStreak?.loggedInToday ? "Today's login reward is counted. " : "Log in today to keep your streak going. "}
-                        {data.loginStreak?.nextMilestone
-                          ? `Next login reward: ${data.loginStreak.nextRewardXp} XP, including a ${data.loginStreak.nextMilestone.bonus_xp} XP bonus in ${data.loginStreak.milestoneWithinDays} more day${data.loginStreak.milestoneWithinDays === 1 ? "" : "s"}.`
-                          : `Keep logging in for ${data.loginStreak?.dailyXp || 0} XP each day!`}
-                      </>}
+                  {data.loginStreak?.enabled === false ? (
+                    "Daily login rewards are currently paused."
+                  ) : (
+                    <>
+                      {data.loginStreak?.loggedInToday
+                        ? "Today's login reward is counted. "
+                        : "Log in today to keep your streak going. "}
+                      {data.loginStreak?.nextMilestone
+                        ? `Next login reward: ${data.loginStreak.nextRewardXp} XP, including a ${data.loginStreak.nextMilestone.bonus_xp} XP bonus in ${data.loginStreak.milestoneWithinDays} more day${data.loginStreak.milestoneWithinDays === 1 ? "" : "s"}.`
+                        : `Keep logging in for ${data.loginStreak?.dailyXp || 0} XP each day!`}
+                    </>
+                  )}
                 </span>
               </div>
               <div>
                 <strong>Event attendance</strong>
-                <b>{data.onsiteAttendanceStreak?.current || 0} day{data.onsiteAttendanceStreak?.current === 1 ? "" : "s"} · {data.onsiteAttendanceStreak?.currentMultiplier || 1}×</b>
+                <b>
+                  {data.onsiteAttendanceStreak?.current || 0} day
+                  {data.onsiteAttendanceStreak?.current === 1 ? "" : "s"} ·{" "}
+                  {data.onsiteAttendanceStreak?.currentMultiplier || 1}×
+                </b>
                 <span>
-                  {data.onsiteAttendanceStreak?.hasAttendedToday ? "Check-in counted today. " : "Next check-in: "}
+                  {data.onsiteAttendanceStreak?.hasAttendedToday
+                    ? "Check-in counted today. "
+                    : "Next check-in: "}
                   {`Next check-in earns ${data.onsiteAttendanceStreak?.nextRewardXp || 0} XP. `}
                   {data.onsiteAttendanceStreak?.nextMilestone
                     ? `Reach ${data.onsiteAttendanceStreak.nextMilestone.multiplier}× in ${data.onsiteAttendanceStreak.milestoneWithinDays} more check-in day${data.onsiteAttendanceStreak.milestoneWithinDays === 1 ? "" : "s"}.`
@@ -591,7 +572,11 @@ export function YouthDashboard() {
                 </span>
                 <div>
                   <span className="yq-kid-eyebrow">
-                    {data.currentEvent ? "HAPPENING NOW" : data.nextEvent ? "UP NEXT · DON'T MISS IT" : "SOMETHING TO LOOK FORWARD TO"}
+                    {data.currentEvent
+                      ? "HAPPENING NOW"
+                      : data.nextEvent
+                        ? "UP NEXT · DON'T MISS IT"
+                        : "SOMETHING TO LOOK FORWARD TO"}
                   </span>
                   <h2>{event.title}</h2>
                 </div>
