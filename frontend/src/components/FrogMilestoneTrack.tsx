@@ -106,10 +106,6 @@ export function FrogMilestoneTrack({ currentXp, awards }: Props) {
           <strong>{percent}%</strong><span>progress</span>
         </div>
       </div>
-      <div className="yq-frog-track-heading">
-        <div><span className="yq-kid-eyebrow">YOUR ADVENTURE</span><h3>Hop to your next milestone</h3></div>
-        <span className="yq-frog-unlocked-count">{unlocked}/{stops.length} unlocked</span>
-      </div>
       {stops.length ? (
         <div className="yq-frog-viewport">
           <button type="button" className="yq-frog-recenter" onClick={() => centerOnFrog()} aria-label="Center the view on your frog">

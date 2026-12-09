@@ -25,6 +25,7 @@ import { PointsQrCard } from "../../components/points/PointsQrCard";
 import { FrogMilestoneTrack } from "../../components/FrogMilestoneTrack";
 import { GroupFrogMilestoneTrack } from "../../components/GroupFrogMilestoneTrack";
 import { EventMap } from "../../components/EventMap";
+import { AttendanceAdventure } from "../../components/attendance/AttendanceAdventure";
 import { t } from "../../i18n";
 
 type D = any;
@@ -444,123 +445,14 @@ export function YouthDashboard() {
             )}
           </article>
 
-          <article className="yq-kid-panel yq-kid-streak-panel">
-            <div className="yq-kid-panel-heading">
-              <span className="yq-kid-panel-icon">
-                <Flame size={24} />
-              </span>
-              <div>
-                <span className="yq-kid-eyebrow">SHOWING UP IS A WIN</span>
-                <h2>Attendance check-in streak</h2>
-              </div>
-            </div>
-            <div className="yq-kid-streak-banner">
-              <div className="yq-kid-streak-flame">
-                <Flame size={30} />
-              </div>
-              <div>
-                <strong>
-                  {data.onsiteAttendanceStreak?.current ||
-                    data.profile?.streak ||
-                    0}{" "}
-                  day check-in streak
-                </strong>
-                <span>
-                  {data.onsiteAttendanceStreak?.hasAttendedToday
-                    ? "Today's attendance check-in is counted. Great work!"
-                    : "Scan the youth worker's QR code on one of your scheduled attendance days."}
-                </span>
-              </div>
-              <span className="yq-kid-streak-badge">
-                <Zap size={15} /> KEEP IT UP
-              </span>
-            </div>
-            <div className="yq-kid-streak-extra">
-              <div>
-                <strong>Daily login</strong>
-                <b>
-                  {data.loginStreak?.current || 0} day
-                  {data.loginStreak?.current === 1 ? "" : "s"}
-                </b>
-                <span>
-                  {data.loginStreak?.enabled === false ? (
-                    "Daily login rewards are currently paused."
-                  ) : (
-                    <>
-                      {data.loginStreak?.loggedInToday
-                        ? "Today's login reward is counted. "
-                        : "Log in today to keep your streak going. "}
-                      {data.loginStreak?.nextMilestone
-                        ? `Next login reward: ${data.loginStreak.nextRewardXp} XP, including a ${data.loginStreak.nextMilestone.bonus_xp} XP bonus in ${data.loginStreak.milestoneWithinDays} more day${data.loginStreak.milestoneWithinDays === 1 ? "" : "s"}.`
-                        : `Keep logging in for ${data.loginStreak?.dailyXp || 0} XP each day!`}
-                    </>
-                  )}
-                </span>
-              </div>
-              <div>
-                <strong>Event attendance</strong>
-                <b>
-                  {data.onsiteAttendanceStreak?.current || 0} day
-                  {data.onsiteAttendanceStreak?.current === 1 ? "" : "s"} ·{" "}
-                  {data.onsiteAttendanceStreak?.currentMultiplier || 1}×
-                </b>
-                <span>
-                  {data.onsiteAttendanceStreak?.hasAttendedToday
-                    ? "Check-in counted today. "
-                    : "Next check-in: "}
-                  {`Next check-in earns ${data.onsiteAttendanceStreak?.nextRewardXp || 0} XP. `}
-                  {data.onsiteAttendanceStreak?.nextMilestone
-                    ? `Reach ${data.onsiteAttendanceStreak.nextMilestone.multiplier}× in ${data.onsiteAttendanceStreak.milestoneWithinDays} more check-in day${data.onsiteAttendanceStreak.milestoneWithinDays === 1 ? "" : "s"}.`
-                    : `Base reward: ${data.onsiteAttendanceStreak?.baseXp || 0} XP.`}
-                </span>
-              </div>
-            </div>
-            <div className="yq-kid-streak-week">
-              <div className="yq-kid-streak-week-head">
-                <strong>This week</strong>
-                <span>
-                  {data.attendanceStats?.daysLast7 || 0} of 7 check-ins
-                </span>
-              </div>
-              <div className="yq-kid-streak-days">
-                {["M", "T", "W", "T", "F", "S", "S"].map((day, i) => {
-                  const values = data.attendanceStats?.last7 || [];
-                  const active = Boolean(values[i]);
-                  return (
-                    <div
-                      className={active ? "is-active" : ""}
-                      key={`${day}-${i}`}
-                    >
-                      <span>{day}</span>
-                      <i>
-                        {active ? (
-                          <CheckCircle2 size={16} />
-                        ) : (
-                          <span className="yq-kid-streak-empty-dot" />
-                        )}
-                      </i>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="yq-kid-week-stats">
-              <div>
-                <strong>
-                  {data.attendanceStats?.daysLast7 || 0}
-                  <small>/7</small>
-                </strong>
-                <span>this week</span>
-              </div>
-              <div>
-                <strong>
-                  {data.attendanceStats?.daysLast28 || 0}
-                  <small>/28</small>
-                </strong>
-                <span>last 4 weeks</span>
-              </div>
-            </div>
-          </article>
+          <AttendanceAdventure
+            assignedDays={data.onsiteAttendanceStreak?.assignedDays}
+            last7={data.attendanceStats?.last7}
+            attendanceHistory={data.activityTabs?.attendance || []}
+            currentStreak={data.onsiteAttendanceStreak?.current ?? data.profile?.streak ?? 0}
+            currentMultiplier={data.onsiteAttendanceStreak?.currentMultiplier ?? 1}
+            todayAttended={Boolean(data.onsiteAttendanceStreak?.hasAttendedToday)}
+          />
         </section>
 
         <section className="yq-kid-event-row">
