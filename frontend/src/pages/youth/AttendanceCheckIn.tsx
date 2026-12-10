@@ -74,6 +74,9 @@ export function AttendanceCheckIn() {
                 ? "Attendance is counted once per day. Scanning the same QR again is safe."
                 : "Your daily attendance points and streak bonus have been applied automatically. Check your dashboard for your updated streak."}
             </p>
+            <button className="btn btn-primary" type="button" onClick={() => nav("/", { replace: true })}>
+              Go to home
+            </button>
           </>
         )}
         {status === "error" && (

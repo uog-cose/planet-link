@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Routes, Route, useLocation } from "react-router-dom";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import {
   api,
   setClientAuthenticated,
@@ -38,6 +38,128 @@ function GlobalApiErrorNotice() {
   }, [show]);
   return null;
 }
+const IDLE_TIMEOUT_MS = 12 * 60 * 60 * 1000;
+const ACTIVITY_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+const CLIENT_ACTIVITY_KEY = "yq_last_activity_at";
+
+function IdleSessionGuard({
+  auth,
+  setAuth,
+}: {
+  auth: User | null;
+  setAuth: Dispatch<SetStateAction<User | null>>;
+}) {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!auth) return;
+
+    let expired = false;
+    let timeoutId = 0;
+    let lastActivity = 0;
+    try {
+      lastActivity = Number(localStorage.getItem(CLIENT_ACTIVITY_KEY));
+    } catch {
+      // The server remains authoritative if browser storage is unavailable.
+    }
+    if (!Number.isFinite(lastActivity) || lastActivity <= 0 || lastActivity > Date.now()) {
+      lastActivity = Date.now();
+      try { localStorage.setItem(CLIENT_ACTIVITY_KEY, String(lastActivity)); } catch {}
+    }
+    let lastLocalSync = lastActivity;
+    let lastServerSync = 0;
+
+    const expireSession = async () => {
+      if (expired) return;
+      expired = true;
+      window.clearTimeout(timeoutId);
+      void api("/auth/logout/", { method: "POST" }).catch(() => {
+        // The server also revokes expired refresh-token families on the next request.
+      });
+      try { localStorage.removeItem(CLIENT_ACTIVITY_KEY); } catch {}
+      setClientAuthenticated(false);
+      setAuth(null);
+      navigate("/login", { replace: true, state: { sessionExpired: true } });
+    };
+
+    const checkIdle = () => {
+      if (expired) return;
+      const remaining = IDLE_TIMEOUT_MS - (Date.now() - lastActivity);
+      if (remaining <= 0) {
+        void expireSession();
+        return;
+      }
+      timeoutId = window.setTimeout(checkIdle, remaining + 50);
+    };
+
+    const recordActivity = () => {
+      if (expired) return;
+      const now = Date.now();
+      if (now - lastActivity >= IDLE_TIMEOUT_MS) {
+        void expireSession();
+        return;
+      }
+      lastActivity = now;
+      if (now - lastLocalSync >= 1000) {
+        try { localStorage.setItem(CLIENT_ACTIVITY_KEY, String(now)); } catch {}
+        lastLocalSync = now;
+      }
+      window.clearTimeout(timeoutId);
+      checkIdle();
+
+      if (now - lastServerSync >= ACTIVITY_SYNC_INTERVAL_MS) {
+        lastServerSync = now;
+        void api("/auth/activity/", { method: "POST" }).catch((error) => {
+          if (Number((error as { status?: number })?.status) === 401) {
+            void expireSession();
+          }
+        });
+      }
+    };
+
+    const syncOtherTabs = (event: StorageEvent) => {
+      if (event.key !== CLIENT_ACTIVITY_KEY || !event.newValue) return;
+      const sharedActivity = Number(event.newValue);
+      if (Number.isFinite(sharedActivity) && sharedActivity > lastActivity) {
+        lastActivity = sharedActivity;
+        window.clearTimeout(timeoutId);
+        checkIdle();
+      }
+    };
+
+    const checkOnReturn = () => {
+      if (document.visibilityState === "visible") checkIdle();
+    };
+
+    const activityEvents: Array<keyof DocumentEventMap> = [
+      "pointerdown", "keydown", "touchstart", "wheel", "scroll",
+    ];
+    const recordPointerMovement = () => {
+      if (Date.now() - lastActivity >= 30_000) recordActivity();
+    };
+    activityEvents.forEach((eventName) =>
+      document.addEventListener(eventName, recordActivity, { passive: true }),
+    );
+    document.addEventListener("pointermove", recordPointerMovement, { passive: true });
+    window.addEventListener("storage", syncOtherTabs);
+    document.addEventListener("visibilitychange", checkOnReturn);
+    checkIdle();
+
+    return () => {
+      expired = true;
+      window.clearTimeout(timeoutId);
+      activityEvents.forEach((eventName) =>
+        document.removeEventListener(eventName, recordActivity),
+      );
+      document.removeEventListener("pointermove", recordPointerMovement);
+      window.removeEventListener("storage", syncOtherTabs);
+      document.removeEventListener("visibilitychange", checkOnReturn);
+    };
+  }, [auth, navigate, setAuth]);
+
+  return null;
+}
+
 export function App() {
   const [auth, setAuth] = useState<User | null>(null);
   const location = useLocation();
@@ -174,6 +296,7 @@ export function App() {
   return (
     <ToastProvider>
       <GlobalApiErrorNotice />
+      <IdleSessionGuard auth={auth} setAuth={setAuth} />
       <AwardCelebration />
       <AppErrorBoundary>
         <Routes>
@@ -197,8 +320,14 @@ export function App() {
             path="/public/map/:instanceId/:mapAccess"
             element={<Public />}
           />
-          <Route path="/reset-password" element={<ResetPassword />} />
-          <Route path="/change-password" element={<ChangePassword />} />
+          <Route
+            path="/reset-password"
+            element={<ResetPassword onLoggedOut={() => setAuth(null)} />}
+          />
+          <Route
+            path="/change-password"
+            element={<ChangePassword onLoggedOut={() => setAuth(null)} />}
+          />
           <Route path="/check-in" element={<AttendanceCheckIn />} />
           <Route path="*" element={<Shell auth={auth} setAuth={setAuth} />} />
           <Route path="*" element={<ErrorPage kind="404" />} />

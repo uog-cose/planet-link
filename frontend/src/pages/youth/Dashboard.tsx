@@ -26,6 +26,7 @@ import { FrogMilestoneTrack } from "../../components/FrogMilestoneTrack";
 import { GroupFrogMilestoneTrack } from "../../components/GroupFrogMilestoneTrack";
 import { EventMap } from "../../components/EventMap";
 import { AttendanceAdventure } from "../../components/attendance/AttendanceAdventure";
+import { SkillTree } from "../../components/SkillTree";
 import { t } from "../../i18n";
 
 type D = any;
@@ -352,26 +353,24 @@ export function YouthDashboard() {
               <span className="yq-kid-chip">{team?.name || "Your team"}</span>
             </div>
             <strong className="yq-kid-big-number">
-              {teamXp.toLocaleString()} <small>XP</small>
+              {teamAverageXp.toLocaleString(undefined, { maximumFractionDigits: 1 })} <small>average XP / player</small>
             </strong>
-            <p>
-              {team?.rank
-                ? `${team.name} is currently #${team.rank} by average XP per eligible member.`
-                : `${team?.name || "Your team"} is building its progress. Keep going together!`}
+            <p className="yq-kid-team-total">
+              {teamXp.toLocaleString()} total group XP · {team?.eligibleMembers ?? 0} eligible players
             </p>
             <div
               className="yq-kid-bar"
               role="progressbar"
-              aria-label="Your team's quest goal progress"
+              aria-label="Average XP per eligible team member progress"
               aria-valuemin={0}
               aria-valuemax={teamTarget}
               aria-valuenow={Math.min(teamAverageXp, teamTarget)}
-              aria-valuetext={`${Math.round(teamAverageXp).toLocaleString()} average XP per eligible member, ${Math.round(teamProgress)}% complete`}
+              aria-valuetext={`${teamAverageXp.toLocaleString(undefined, { maximumFractionDigits: 1 })} average XP per eligible member, ${Math.round(teamProgress)}% complete`}
             >
               <span style={{ width: `${teamProgress}%` }} />
             </div>
             <div className="yq-kid-bar-labels">
-              <span>Average team goal</span>
+              <span>Average XP goal per player</span>
               <span>{Math.round(teamProgress)}% complete</span>
             </div>
             <div className="yq-kid-next-prize">
@@ -390,6 +389,8 @@ export function YouthDashboard() {
             />
           </article>
         </section>
+
+        <SkillTree skills={Array.isArray(data.skills) ? data.skills : []} />
 
         <section className="yq-kid-two-column">
           <article className="yq-kid-panel yq-kid-challenge-panel">

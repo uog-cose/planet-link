@@ -1577,4 +1577,5 @@
   .notifications-page .notification-skeleton-feed {
     max-height: calc(100dvh - 250px)
   }
-}
+}.yq-kid-team-total{margin:2px 0 8px;color:var(--muted);font-size:.78rem;font-weight:650}
+.public-request-email{display:inline-flex;align-items:center;gap:6px;margin-top:5px;color:var(--accent);font-size:.84rem;font-weight:700;text-decoration:none}.public-request-email:hover{text-decoration:underline}

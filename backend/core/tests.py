@@ -47,6 +47,74 @@ class CoreApiTests(TestCase):
         award_xp(target=self.p, actor=self.u, amount=1, source='test', reason='Follow-up')
         self.assertEqual(GroupTierUnlock.objects.filter(group=group, threshold=50).count(), 1)
 
+    def test_dashboard_group_average_uses_current_member_xp_not_historical_group_balance(self):
+        from core.services import award_xp
+        second_user = User.objects.create_user('second-player', password='YouthQuest123!')
+        second = Profile.objects.create(user=second_user, role='youth', gamertag='Second', programme=self.programme, current_xp=0)
+        self.p.current_xp = 0
+        self.p.lifetime_xp = 0
+        self.p.save(update_fields=['current_xp', 'lifetime_xp'])
+        group = Group.objects.create(name='Test Group 2', programme=self.programme, xp=80)
+        group.members.add(self.p, second)
+        award_xp(target=self.p, actor=self.u, amount=435, source='test', reason='Player two XP', programme=self.programme)
+        award_xp(target=second, actor=self.u, amount=60, source='test', reason='Player four XP', programme=self.programme)
+        self.assertEqual(Group.objects.get(pk=group.pk).xp, 575)
+        self.client.force_login(self.u)
+        dashboard = self.client.get('/api/dashboard/')
+        self.assertEqual(dashboard.status_code, 200)
+        row = next(item for item in dashboard.json()['groups'] if item['id'] == group.id)
+        self.assertEqual(row['scoringXp'], 495)
+        self.assertEqual(row['averageXpPerMember'], 247.5)
+
+    def test_dashboard_skill_tree_uses_live_assignments_and_worker_milestones(self):
+        worker_user = User.objects.create_user('skill-worker', password='YouthQuest123!')
+        Profile.objects.create(user=worker_user, role='worker', gamertag='Coach', programme=self.programme)
+        skill = Skill.objects.create(programme=self.programme, name='Cooking', description='Learn to cook', xp_reward=50)
+        SkillAssignment.objects.create(skill=skill, target_profile=self.p, assigned_by=worker_user)
+        ProfileSkill.objects.create(profile=self.p, skill=skill, progress=40)
+        SkillMilestone.objects.create(skill=skill, name='Prepare', progress=25, xp=5, order=0)
+        SkillMilestone.objects.create(skill=skill, name='Cook', progress=75, xp=10, order=1)
+        self.client.force_login(self.u)
+        first = self.client.get('/api/dashboard/').json()['skills'][0]
+        self.assertEqual(first['currentLevel'], 2)
+        worker_client = Client()
+        worker_client.force_login(worker_user)
+        updated = worker_client.post('/api/skills/', data=json.dumps({
+            'id': skill.id, 'name': 'Cooking', 'description': 'Learn to cook', 'xp_reward': 50,
+            'milestones': [
+                {'name': 'Prepare', 'progress': 50, 'xp': 5},
+                {'name': 'Cook', 'progress': 80, 'xp': 10},
+            ],
+        }), content_type='application/json')
+        self.assertEqual(updated.status_code, 200)
+        refreshed = self.client.get('/api/dashboard/').json()['skills'][0]
+        self.assertEqual(refreshed['currentLevel'], 1)
+        self.assertEqual(refreshed['milestones'][0]['progress'], 50)
+
+    def test_programme_milestone_can_award_bonus_xp(self):
+        from core.services import award_xp
+        self.p.current_xp = 0
+        self.p.lifetime_xp = 0
+        self.p.save(update_fields=['current_xp', 'lifetime_xp'])
+        self.programme.milestones = [{'tier':'Bronze', 'xp':50, 'bonusXp':20, 'color':'#ffaa00'}]
+        self.programme.save(update_fields=['milestones'])
+        award_xp(target=self.p, actor=self.u, amount=50, source='test', reason='Milestone threshold', programme=self.programme)
+        progress = ProgrammeMemberProgress.objects.get(profile=self.p, programme=self.programme)
+        self.assertEqual(progress.current_xp, 70)
+        self.assertTrue(XPTransaction.objects.filter(target=self.p, programme=self.programme, source='milestone-bonus', amount=20).exists())
+
+    def test_programme_milestone_bonus_uses_admin_value_without_50000_cap(self):
+        from core.services import award_xp
+        self.p.current_xp = 0
+        self.p.lifetime_xp = 0
+        self.p.save(update_fields=['current_xp', 'lifetime_xp'])
+        self.programme.milestones = [{'tier':'Silver', 'xp':50, 'bonusXp':75000, 'color':'#ffaa00'}]
+        self.programme.save(update_fields=['milestones'])
+        award_xp(target=self.p, actor=self.u, amount=50, source='test', reason='Milestone threshold', programme=self.programme)
+        progress = ProgrammeMemberProgress.objects.get(profile=self.p, programme=self.programme)
+        self.assertEqual(progress.current_xp, 75050)
+        self.assertTrue(XPTransaction.objects.filter(target=self.p, programme=self.programme, source='milestone-bonus', amount=75000).exists())
+
     def test_dashboard_requires_auth(self):
         self.assertEqual(self.client.get('/api/dashboard/').status_code, 401)
 
@@ -216,6 +284,54 @@ class SecurityRegressionTests(TestCase):
         self.client.cookies['yq_refresh'] = replacement
         self.assertEqual(self.client.post('/api/auth/refresh/', data='{}', content_type='application/json').status_code, 401)
 
+    def test_refresh_rejects_token_after_twelve_hours_without_activity(self):
+        from api.common import token_hash
+        raw = self._login()
+        token = RefreshToken.objects.get(token_hash=token_hash(raw))
+        token.last_activity_at = timezone.now() - timedelta(hours=12, seconds=1)
+        token.save(update_fields=['last_activity_at'])
+        self.client.cookies['yq_refresh'] = raw
+        response = self.client.post('/api/auth/refresh/', data='{}', content_type='application/json')
+        self.assertEqual(response.status_code, 401)
+        token.refresh_from_db()
+        self.assertIsNotNone(token.revoked_at)
+
+    def test_refresh_rotation_does_not_extend_idle_window(self):
+        from api.common import token_hash
+        raw = self._login()
+        token = RefreshToken.objects.get(token_hash=token_hash(raw))
+        token.last_activity_at = timezone.now() - timedelta(hours=11)
+        token.save(update_fields=['last_activity_at'])
+        response = self.client.post('/api/auth/refresh/', data='{}', content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        replacement = RefreshToken.objects.get(token_hash=token_hash(response.cookies['yq_refresh'].value))
+        self.assertEqual(replacement.last_activity_at, token.last_activity_at)
+
+    def test_activity_endpoint_updates_idle_timestamp(self):
+        from api.common import token_hash
+        raw = self._login()
+        token = RefreshToken.objects.get(token_hash=token_hash(raw))
+        previous = token.last_activity_at
+        response = self.client.post('/api/auth/activity/', data='{}', content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.json())
+        token.refresh_from_db()
+        self.assertGreater(token.last_activity_at, previous)
+
+    def test_authenticated_session_is_logged_out_after_twelve_hours_idle(self):
+        from core.session import IDLE_ACTIVITY_SESSION_KEY
+        raw = self._login()
+        session = self.client.session
+        session[IDLE_ACTIVITY_SESSION_KEY] = (timezone.now() - timedelta(hours=12, seconds=1)).timestamp()
+        session.save()
+        response = self.client.get('/api/auth/me/')
+        self.assertEqual(response.status_code, 401)
+        from api.common import token_hash
+        token = RefreshToken.objects.get(token_hash=token_hash(raw))
+        self.assertIsNotNone(token.revoked_at)
+
+
+
+class AttendanceAuthRegressionTests(TestCase):
     def setUp(self):
         self.client = Client(enforce_csrf_checks=False)
         self.programme = Programme.objects.create(name='Test Programme', location='Test')
@@ -271,8 +387,27 @@ class QrAndThemeTests(TestCase):
         self.client.logout()
         first=self.client.post('/api/auth/password-reset/',data=json.dumps({'token':qr['token'],'password':'NewStrongPass123!'}),content_type='application/json')
         self.assertEqual(first.status_code,200)
+        self.assertTrue(first.json().get('loggedOut'))
+        self.assertNotIn('_auth_user_id', self.client.session)
         second=self.client.post('/api/auth/password-reset/',data=json.dumps({'token':qr['token'],'password':'AnotherStrongPass123!'}),content_type='application/json')
         self.assertEqual(second.status_code,400)
+    def test_first_login_password_change_logs_out_for_fresh_login(self):
+        self.youth.must_change_password = True
+        self.youth.save(update_fields=['must_change_password'])
+        self.login('youth2')
+        response = self.client.post('/api/auth/change-password/', data=json.dumps({
+            'currentPassword':'YouthQuest123!', 'password':'NewYouthQuest123!',
+        }), content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json().get('loggedOut'))
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.youth.refresh_from_db()
+        self.assertFalse(self.youth.must_change_password)
+        login_again = self.client.post('/api/auth/login/', data=json.dumps({
+            'username':'youth2', 'password':'NewYouthQuest123!',
+        }), content_type='application/json')
+        self.assertEqual(login_again.status_code, 200)
+
     def test_theme_requires_admin(self):
         self.login('worker2')
         self.assertEqual(self.client.post('/api/admin/config/',data=json.dumps({'programmeId':self.programme.id,'theme':'cosmic'}),content_type='application/json').status_code,403)
@@ -412,6 +547,23 @@ class AttendanceAutomationTests(TestCase):
         group.attendance_days=None
         group.save(update_fields=['attendance_days'])
         self.assertEqual(effective_attendance_days(self.player,self.programme),[0,2,4])
+
+    def test_attendance_streak_continues_across_week_until_today_closes(self):
+        from datetime import date, datetime
+        from core.services import scheduled_attendance_streak
+        self.programme.attendance_config = {'default_days': [0, 2, 4]}
+        self.programme.save(update_fields=['attendance_config'])
+        for index, attended_on in enumerate((date(2026, 11, 30), date(2026, 12, 2), date(2026, 12, 4))):
+            session = AttendanceSession.objects.create(
+                programme=self.programme, created_by=self.wu,
+                token=f'week-streak-{index}', expires_at=timezone.now() + timedelta(days=1),
+            )
+            Attendance.objects.create(
+                session=session, participant=self.player, programme=self.programme,
+                attendance_date=attended_on,
+            )
+        monday_midday = timezone.make_aware(datetime(2026, 12, 7, 12, 0))
+        self.assertEqual(scheduled_attendance_streak(self.player, self.programme, monday_midday), 3)
 
     def test_attendance_schedule_changes_do_not_rewrite_past_streak_rules(self):
         from datetime import date
@@ -570,6 +722,16 @@ class MultiProgrammeSecurityTests(TestCase):
         self.assertEqual(self.programme_a.milestones[0]['xp'], 150)
         self.assertEqual(self.programme_b.milestones[0]['xp'], 200)
         self.assertEqual(self.programme_b.streak_rules, [{'days':3,'multiplier':1.3},{'days':7,'multiplier':1.5},{'days':14,'multiplier':2.0}])
+
+    def test_admin_can_save_milestone_bonus_above_50000(self):
+        self.login()
+        response = self.client.post('/api/admin/config/', data=json.dumps({
+            'programmeId': self.programme_a.id,
+            'milestones': [{'tier':'silver', 'xp':100, 'color':'#112233', 'bonusXp':75000}],
+        }), content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.json())
+        self.programme_a.refresh_from_db()
+        self.assertEqual(self.programme_a.milestones[0]['bonusXp'], 75000)
 
     def test_public_explicit_instance_selection_returns_requested_instance(self):
         self.programme_a.public_enabled = True; self.programme_a.save(update_fields=['public_enabled'])
@@ -1019,6 +1181,19 @@ class V61GameScoringAndNotificationTests(TestCase):
         n=Notification.objects.filter(profile=self.worker,kind='approval',title='Points request declined').latest('id')
         self.assertIn('Please add evidence.',n.body)
         self.assertIn('150 XP',n.body)
+    def test_deleting_reward_notification_does_not_remove_scratch_assignment(self):
+        reward = Reward.objects.create(programme=self.programme, name='Reward remains', description='', awards=[{'name':'Prize','type':'physical','quantity':1,'remaining':1}])
+        assignment = RewardAssignment.objects.create(reward=reward, target_profile=self.player, assigned_by=self.worker_user)
+        notification = Notification.objects.create(profile=self.player, title='New reward available', body='Reward remains is now available.', kind='reward', url='/rewards')
+        self.login('v61-player')
+        response = self.client.delete(f'/api/notifications/?id={notification.id}')
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Notification.objects.filter(pk=notification.pk).exists())
+        self.assertTrue(RewardAssignment.objects.filter(pk=assignment.pk, active=True).exists())
+        rewards = self.client.get('/api/rewards/')
+        self.assertEqual(rewards.status_code, 200)
+        self.assertTrue(any(item['id'] == reward.id for item in rewards.json()['items']))
+
     def test_notification_clear_deletes_all(self):
         Notification.objects.create(profile=self.worker,title='One',body='One',kind='info')
         Notification.objects.create(profile=self.worker,title='Two',body='Two',kind='help')
@@ -1048,6 +1223,95 @@ class V65ReliabilityRegressionTests(TestCase):
         self.login();reward=Reward.objects.create(programme=self.programme,name='Pizza',description='Prize',active=True,start_at=timezone.now()-timedelta(minutes=1),end_at=timezone.now()+timedelta(days=1),awards=[{'name':'Pizza','type':'physical','quantity':1}])
         r=self.client.post('/api/staff/rewards/',data=json.dumps({'action':'assign','rewardId':reward.id,'targetType':'group','targetId':self.group.id}),content_type='application/json')
         self.assertEqual(r.status_code,201);self.assertEqual(r.json()['updatedCount'],2);self.assertEqual(RewardAssignment.objects.filter(reward=reward,target_profile__in=[self.youth,self.youth2],active=True).count(),2);self.assertEqual(Notification.objects.filter(profile__in=[self.youth,self.youth2],kind='reward').count(),2)
+    def test_group_assigned_game_is_available_and_startable_by_every_member(self):
+        game = Challenge.objects.create(
+            programme=self.programme, kind='sequence', title='Memory trail', description='Remember the sequence',
+            start_at=timezone.now()-timedelta(minutes=1), end_at=timezone.now()+timedelta(hours=1),
+            retries_per_player=2, game_config={'difficulty': 4},
+        )
+        assignment = GameAssignment.objects.create(game=game, assigned_by=self.worker_user, target_group=self.group)
+        self.client.post('/api/auth/login/', data=json.dumps({'username':'v65-youth2','password':'YouthQuest123!'}), content_type='application/json')
+        listing = self.client.get('/api/challenges/')
+        self.assertEqual(listing.status_code, 200)
+        item = next(row for row in listing.json()['items'] if row['id'] == game.id)
+        self.assertEqual(item['assignmentId'], assignment.id)
+        started = self.client.post('/api/games/start/', data=json.dumps({'gameId':game.id, 'assignmentId':assignment.id}), content_type='application/json')
+        self.assertEqual(started.status_code, 201)
+
+    def test_renamed_scratch_card_can_be_reissued_after_a_previous_claim(self):
+        reward = Reward.objects.create(
+            programme=self.programme, name='Original card', description='Prize', active=True,
+            start_at=timezone.now()-timedelta(minutes=1), end_at=timezone.now()+timedelta(days=1),
+            awards=[{'name':'Prize','type':'physical','quantity':1,'remaining':1,'available':True,'weightage':1}],
+        )
+        self.login()
+        first_assignment = self.client.post('/api/staff/rewards/', data=json.dumps({
+            'action':'assign','rewardId':reward.id,'targetType':'youth','targetId':self.youth.id,
+        }), content_type='application/json')
+        self.assertEqual(first_assignment.status_code, 201)
+        self.client.logout()
+        self.client.post('/api/auth/login/', data=json.dumps({'username':'v65-youth','password':'YouthQuest123!'}), content_type='application/json')
+        first_claim = self.client.post('/api/scratch/claim/', data=json.dumps({'rewardId':reward.id}), content_type='application/json')
+        self.assertEqual(first_claim.status_code, 201)
+        self.client.logout()
+        self.login()
+        updated = self.client.post('/api/staff/rewards/', data=json.dumps({
+            'action':'update','rewardId':reward.id,'name':'Renamed card','description':'Updated prize',
+            'awards':[{'name':'Prize','type':'physical','quantity':1,'remaining':1,'available':True,'weightage':1}],
+        }), content_type='application/json')
+        self.assertEqual(updated.status_code, 200)
+        reassigned = self.client.post('/api/staff/rewards/', data=json.dumps({
+            'action':'assign','rewardId':reward.id,'targetType':'youth','targetId':self.youth.id,
+        }), content_type='application/json')
+        self.assertEqual(reassigned.status_code, 201)
+        self.client.logout()
+        self.client.post('/api/auth/login/', data=json.dumps({'username':'v65-youth','password':'YouthQuest123!'}), content_type='application/json')
+        available = self.client.get('/api/rewards/').json()['items']
+        self.assertTrue(any(item['id'] == reward.id and item['name'] == 'Renamed card' for item in available))
+        second_claim = self.client.post('/api/scratch/claim/', data=json.dumps({'rewardId':reward.id}), content_type='application/json')
+        self.assertEqual(second_claim.status_code, 201)
+        self.assertEqual(ScratchClaim.objects.filter(reward=reward, profile=self.youth).count(), 2)
+
+    def test_legacy_group_reward_stock_is_restored_per_member(self):
+        reward = Reward.objects.create(
+            programme=self.programme, name='Legacy group card', description='', active=True,
+            awards=[{'name':'Prize','type':'physical','quantity':1,'remaining':0,'available':True,'weightage':1}],
+        )
+        RewardAssignment.objects.create(reward=reward, target_group=self.group, assigned_by=self.worker_user)
+        self.client.post('/api/auth/login/', data=json.dumps({'username':'v65-youth','password':'YouthQuest123!'}), content_type='application/json')
+        first_available = self.client.get('/api/rewards/').json()['items']
+        self.assertTrue(any(item['id'] == reward.id for item in first_available))
+        self.assertEqual(self.client.post('/api/scratch/claim/', data=json.dumps({'rewardId':reward.id}), content_type='application/json').status_code, 201)
+        self.client.logout()
+        self.client.post('/api/auth/login/', data=json.dumps({'username':'v65-youth2','password':'YouthQuest123!'}), content_type='application/json')
+        second_available = self.client.get('/api/rewards/').json()['items']
+        self.assertTrue(any(item['id'] == reward.id for item in second_available))
+        self.assertEqual(self.client.post('/api/scratch/claim/', data=json.dumps({'rewardId':reward.id}), content_type='application/json').status_code, 201)
+
+    def test_group_scratch_card_stock_is_independent_for_each_player(self):
+        reward = Reward.objects.create(
+            programme=self.programme, name='One-per-player card', description='', active=True,
+            start_at=timezone.now()-timedelta(minutes=1), end_at=timezone.now()+timedelta(days=1),
+            awards=[{'name':'Prize','type':'physical','quantity':1,'remaining':1,'available':True,'weightage':1}],
+        )
+        self.login()
+        assigned = self.client.post('/api/staff/rewards/', data=json.dumps({
+            'action':'assign','rewardId':reward.id,'targetType':'group','targetId':self.group.id,
+        }), content_type='application/json')
+        self.assertEqual(assigned.status_code, 201)
+        self.client.logout()
+        self.client.post('/api/auth/login/', data=json.dumps({'username':'v65-youth','password':'YouthQuest123!'}), content_type='application/json')
+        first = self.client.post('/api/scratch/claim/', data=json.dumps({'rewardId':reward.id}), content_type='application/json')
+        self.assertEqual(first.status_code, 201)
+        self.client.logout()
+        self.client.post('/api/auth/login/', data=json.dumps({'username':'v65-youth2','password':'YouthQuest123!'}), content_type='application/json')
+        available = self.client.get('/api/rewards/')
+        self.assertEqual(available.status_code, 200)
+        self.assertTrue(any(item['id'] == reward.id for item in available.json()['items']))
+        second = self.client.post('/api/scratch/claim/', data=json.dumps({'rewardId':reward.id}), content_type='application/json')
+        self.assertEqual(second.status_code, 201)
+        self.assertEqual(ScratchClaim.objects.filter(reward=reward).count(), 2)
+
     def test_manual_map_access_code_grants_public_map(self):
         self.login();start=(timezone.now()+timedelta(minutes=15)).astimezone(timezone.get_current_timezone()).replace(second=0,microsecond=0).strftime('%Y-%m-%dT%H:%M');end=(timezone.now()+timedelta(hours=2)).astimezone(timezone.get_current_timezone()).replace(second=0,microsecond=0).strftime('%Y-%m-%dT%H:%M')
         r=self.client.post('/api/map-event/',data=json.dumps({'action':'private-link','accessCode':'QUEST26','hours':24}),content_type='application/json');self.assertEqual(r.status_code,200);self.assertEqual(r.json()['token'],'QUEST26')
@@ -1182,24 +1446,36 @@ class PublicPointsQrTests(TestCase):
         r = self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jo','organisation':'Org','comment':'Great work','rating':5}), content_type='application/json')
         self.assertEqual(r.status_code, 400)
         self.assertEqual(PublicPointRequest.objects.count(), 0)
-        r = self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','organisation':'A small organisation','comment':'Great work','rating':5}), content_type='application/json')
+        r = self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','email':'jordan@example.org','organisation':'A small organisation','comment':'Great work','rating':5}), content_type='application/json')
         self.assertEqual(r.status_code, 201)
         req = PublicPointRequest.objects.get()
         self.assertEqual(req.status, 'pending')
+        self.assertEqual(req.email, 'jordan@example.org')
         self.assertEqual(self.youth.current_xp, 0)
 
     def test_public_rating_and_organisation_are_strictly_validated(self):
         too_many_words = ' '.join(['word'] * 51)
-        r = self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','organisation':too_many_words,'comment':'ok','rating':5}), content_type='application/json')
+        r = self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','email':'jordan@example.org','organisation':too_many_words,'comment':'ok','rating':5}), content_type='application/json')
         self.assertEqual(r.status_code, 400)
-        r = self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','organisation':'Org','comment':'ok','rating':'5 stars'}), content_type='application/json')
+        r = self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','email':'jordan@example.org','organisation':'Org','comment':'ok','rating':'5 stars'}), content_type='application/json')
         self.assertEqual(r.status_code, 400)
 
+    def test_public_submission_requires_a_valid_email_address(self):
+        base = {'token': self.raw_token, 'name': 'Jordan', 'organisation': 'Org', 'comment': 'Good', 'rating': 5}
+        missing = self.client.post('/api/public/points-request/', data=json.dumps(base), content_type='application/json')
+        self.assertEqual(missing.status_code, 400)
+        invalid = self.client.post('/api/public/points-request/', data=json.dumps({**base, 'email': 'not-an-email'}), content_type='application/json')
+        self.assertEqual(invalid.status_code, 400)
+        valid = self.client.post('/api/public/points-request/', data=json.dumps({**base, 'email': 'person@example.org'}), content_type='application/json')
+        self.assertEqual(valid.status_code, 201)
+        self.assertEqual(PublicPointRequest.objects.get().email, 'person@example.org')
+
     def test_worker_reviews_public_request_and_awards_public_points(self):
-        self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','organisation':'Org','comment':'Helpful and welcoming','rating':4}), content_type='application/json')
+        self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','email':'jordan@example.org','organisation':'Org','comment':'Helpful and welcoming','rating':4}), content_type='application/json')
         self.assertEqual(self.login_worker().status_code, 200)
         listing = self.client.get('/api/points/public-requests/')
         self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.json()['items'][0]['email'], 'jordan@example.org')
         request_id = listing.json()['items'][0]['id']
         review = self.client.post('/api/points/public-requests/review/', data=json.dumps({'requestId':request_id,'decision':'approve','amount':25}), content_type='application/json')
         self.assertEqual(review.status_code, 200)
@@ -1209,7 +1485,7 @@ class PublicPointsQrTests(TestCase):
         self.assertEqual(PublicPointRequest.objects.get(id=request_id).status, 'approved')
 
     def test_worker_cannot_exceed_worker_public_point_limit(self):
-        self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','organisation':'Org','comment':'Good','rating':3}), content_type='application/json')
+        self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','email':'jordan@example.org','organisation':'Org','comment':'Good','rating':3}), content_type='application/json')
         self.assertEqual(self.login_worker().status_code, 200)
         request_id = self.client.get('/api/points/public-requests/').json()['items'][0]['id']
         review = self.client.post('/api/points/public-requests/review/', data=json.dumps({'requestId':request_id,'decision':'approve','amount':51}), content_type='application/json')

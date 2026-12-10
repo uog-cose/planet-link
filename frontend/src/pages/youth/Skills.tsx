@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
+import { useLiveDashboard } from "../../hooks/useLiveDashboard";
 import { EmptyCard } from "../../components/EmptyCard";
 import { Card, Progress, Pill, Button } from "../../components/ui";
 import { CheckCircle2, Target, ExternalLink, Save } from "lucide-react";
@@ -22,6 +23,7 @@ export function Skills() {
   useEffect(() => {
     void load();
   }, []);
+  useLiveDashboard("dashboard", () => { void load(); });
   async function save(s: any) {
     setBusy(s.id);
     setMsg((m) => ({ ...m, [s.id]: "" }));

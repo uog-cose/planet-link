@@ -1,9 +1,8 @@
 from .common import *
 from core.models import GroupTierUnlock
 from core.game_engine import GAME_TYPES, make_challenge, score_attempt, xp_for_performance, game_specific_xp
-from core.services import programme_local_date, attendance_streak_multiplier, scheduled_attendance_streak, effective_attendance_days, programme_progress_for
+from core.services import programme_local_date, attendance_streak_multiplier, scheduled_attendance_streak, effective_attendance_days, programme_progress_for, fresh_reward_inventory
 from django.http import FileResponse
-from django.db.models import Sum
 
 @auth_required
 def dashboard(request):
@@ -21,18 +20,18 @@ def dashboard(request):
         eligible = group.members.filter(id__in=profiles_in_programme(programme,include_inactive=True).values('id'))
         if not group.include_inactive_members:
             eligible = eligible.filter(user__is_active=True)
-        eligible_people = list(eligible.only('id'))
+        eligible_people = list(eligible.only('id', 'current_xp', 'programme_id'))
         eligible_count = len(eligible_people)
-        # The ledger keeps historical group totals intact, but a member's average
-        # includes only contributions made while that member belonged to this group.
-        scoring_xp = 0
-        for person in eligible_people:
-            membership = GroupMembership.objects.filter(group=group, profile=person, status__in=['active','inactive'], left_at__isnull=True).order_by('-joined_at').first()
-            contributions = GroupXPContribution.objects.filter(group=group, transaction__target=person)
-            if membership:
-                contributions = contributions.filter(created_at__gte=membership.joined_at)
-            scoring_xp += int(contributions.aggregate(total=Sum('amount'))['total'] or 0)
-        scoring_xp = max(0, scoring_xp + int(group.historical_xp or 0))
+        # The live average is based on each eligible member's current programme
+        # XP. The collective ledger remains separate so departed members' earned
+        # group contributions are preserved for group milestone history.
+        progress_by_profile = dict(ProgrammeMemberProgress.objects.filter(
+            programme=programme, profile_id__in=[person.id for person in eligible_people]
+        ).values_list('profile_id', 'current_xp'))
+        scoring_xp = max(0, sum(
+            int(progress_by_profile.get(person.id, person.current_xp if person.programme_id == programme.id else 0) or 0)
+            for person in eligible_people
+        ))
         collective_xp = int(group.xp or 0)
         average_xp = round(scoring_xp / eligible_count, 2) if eligible_count else 0
 
@@ -63,7 +62,7 @@ def dashboard(request):
 
         group_rows.append({
             'id': group.id, 'name': group.name, 'xp': collective_xp,
-            'eligibleMembers': eligible_count, 'averageXpPerMember': average_xp,
+            'eligibleMembers': eligible_count, 'scoringXp': scoring_xp, 'averageXpPerMember': average_xp,
             'ranked': eligible_count >= minimum_group_size,
             'includeInactiveMembers': group.include_inactive_members,
             'targetXp': programme.target_xp,
@@ -73,14 +72,37 @@ def dashboard(request):
     ranked_groups = sorted([g for g in group_rows if g['ranked']], key=lambda g: (-g['averageXpPerMember'], g['name'].lower(), g['id']))
     group_ranks = {g['id']: index for index, g in enumerate(ranked_groups, 1)}
     groups = [{**g, 'rank': group_ranks.get(g['id'])} for g in group_rows if p.groups.filter(pk=g['id']).exists()]
-    assigned_skill_ids = SkillAssignment.objects.filter(active=True).filter(models.Q(target_profile=p)|models.Q(target_group__members=p,target_group__programme=programme)).values_list('skill_id', flat=True)
-    profile_skills = p.profileskill_set.filter(skill_id__in=assigned_skill_ids).filter(models.Q(skill__programme=programme)|models.Q(skill__programme__isnull=True)).select_related("skill")
+    assigned_skill_ids = SkillAssignment.objects.filter(active=True).filter(
+        models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
+    ).values_list('skill_id', flat=True)
+    assigned_skills = Skill.objects.filter(
+        id__in=assigned_skill_ids, active=True,
+    ).filter(models.Q(programme=programme) | models.Q(programme__isnull=True)).order_by('id')
+    progress_by_skill = {
+        row.skill_id: row
+        for row in ProfileSkill.objects.filter(profile=p, skill__in=assigned_skills)
+    }
     skills = []
-    for ps in profile_skills:
-        skill_milestones=list(ps.skill.milestone_records.select_related('reward').order_by('order','id'))
-        completed_indexes=set(ps.completed_milestones if isinstance(ps.completed_milestones,list) else [])
-        current_level=min(len(skill_milestones)+1, 1 + sum(1 for i,m in enumerate(skill_milestones) if ps.progress >= int(m.progress or 0) or i in completed_indexes))
-        skills.append({"name": ps.skill.name, "description": ps.skill.description, "progress": ps.progress, "completed": ps.completed, "reward": ps.skill.xp_reward, "currentLevel": current_level, "totalLevels": len(skill_milestones)+1, "completedMilestones": list(completed_indexes), "milestones":[{"id":m.id,"name":m.name,"progress":m.progress,"xp":m.xp,"rewardId":m.reward_id,"reward":m.reward.name if m.reward_id else "","mysteryBox":bool(m.reward_id and m.reward and 'mystery' in m.reward.name.lower())} for m in skill_milestones]})
+    for skill in assigned_skills:
+        ps = progress_by_skill.get(skill.id)
+        skill_progress = max(0, min(100, int(ps.progress or 0))) if ps else 0
+        skill_milestones = list(skill.milestone_records.select_related('reward').order_by('order', 'id'))
+        completed_indexes = set(ps.completed_milestones if ps and isinstance(ps.completed_milestones, list) else [])
+        completed_milestones = [m for m in skill_milestones if skill_progress >= int(m.progress or 0) or m.id in completed_indexes]
+        current_level = min(len(skill_milestones) + 1, 1 + len(completed_milestones))
+        skills.append({
+            "id": skill.id, "name": skill.name, "description": skill.description,
+            "activityUrl": skill.activity_url, "progress": skill_progress,
+            "completed": bool(ps.completed) if ps else False, "reward": skill.xp_reward,
+            "currentLevel": current_level, "totalLevels": len(skill_milestones) + 1,
+            "completedMilestones": list(completed_indexes),
+            "milestones": [{
+                "id": m.id, "name": m.name, "progress": m.progress, "xp": m.xp,
+                "rewardId": m.reward_id, "reward": m.reward.name if m.reward_id else "",
+                "unlocked": skill_progress >= int(m.progress or 0) or m.id in completed_indexes,
+                "mysteryBox": bool(m.reward_id and m.reward and 'mystery' in m.reward.name.lower()),
+            } for m in skill_milestones],
+        })
     badges = [{"name": b.badge.name, "description": b.badge.description, "icon": b.badge.icon} for b in p.profilebadge_set.select_related("badge").filter(models.Q(badge__programme=programme) | models.Q(badge__programme__isnull=True))]
     milestone_defs=[m for m in (programme.milestones if isinstance(programme.milestones,list) else []) if isinstance(m,dict) and str(m.get('tier','')).strip()]
     achievement_total=len(milestone_defs)
@@ -93,15 +115,30 @@ def dashboard(request):
     reward_qs=Reward.objects.filter(programme=programme,active=True).filter(models.Q(start_at__isnull=True)|models.Q(start_at__lte=now)).filter(models.Q(end_at__isnull=True)|models.Q(end_at__gte=now))
     reward_cards=[]
     for r in reward_qs.order_by('end_at','id'):
-        assigned=RewardAssignment.objects.filter(reward=r,active=True).filter(models.Q(target_profile=p)|models.Q(target_group__members=p)).exists()
-        awards_data=r.awards if isinstance(r.awards,list) else []
-        available=sum(max(0,int(a.get('remaining',1 if 'remaining' not in a else 0) or 0)) for a in awards_data if isinstance(a,dict) and a.get('available',True) and str(a.get('name','')).strip())
-        has_claim=ScratchClaim.objects.filter(reward=r,profile=p).exists()
+        assigned=RewardAssignment.objects.filter(reward=r,active=True).filter(
+            models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
+        ).exists()
+        awards_data=fresh_reward_inventory(r)
+        available=sum(max(0,int(a.get('remaining',a.get('quantity',1)) or 0)) for a in awards_data if isinstance(a,dict) and a.get('available',True) and str(a.get('name','')).strip())
+        direct_assignment = RewardAssignment.objects.filter(
+            reward=r, active=True, target_profile=p,
+        ).order_by('-assigned_at', '-pk').first()
+        eligible_assignment = direct_assignment or RewardAssignment.objects.filter(
+            reward=r, active=True, target_group__members=p, target_group__programme=programme,
+        ).order_by('-assigned_at', '-pk').first()
+        if eligible_assignment and ScratchClaim.objects.filter(reward_assignment=eligible_assignment, profile=p).exists():
+            eligible_assignment = None
+        if eligible_assignment:
+            inventory = eligible_assignment.awards_remaining if isinstance(eligible_assignment.awards_remaining, list) else awards_data
+            available = sum(max(0, int(a.get('remaining', a.get('quantity', 1)) or 0)) for a in inventory if isinstance(a, dict) and a.get('available', True) and str(a.get('name', '')).strip())
+        has_claim = not eligible_assignment
         if assigned and (available or int(r.fallback_xp or 0)>0) and not has_claim:
             reward_cards.append({'id':r.id,'name':r.name,'description':r.description,'awardCount':available,'endAt':r.end_at})
             if len(reward_cards)>=3: break
     reward_available=bool(reward_cards)
-    assignments=GameAssignment.objects.filter(game__programme=programme,game__active=True,active=True).filter(models.Q(target_profile=p)|models.Q(target_group__members=p,target_group__programme=programme)).filter(models.Q(game__end_at__isnull=True)|models.Q(game__end_at__gte=now)).select_related("game").order_by("game__start_at","game__due_at")[:8]
+    assignments=GameAssignment.objects.filter(game__programme=programme,game__active=True,active=True).filter(
+        models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
+    ).filter(models.Q(game__end_at__isnull=True)|models.Q(game__end_at__gte=now)).select_related("game").order_by("game__start_at","game__due_at", "-target_profile_id", "-assigned_at")[:8]
     challenges=[]
     for a in assignments:
         attempts=DrawingSubmission.objects.filter(profile=p,game=a.game,created_at__gte=a.assigned_at).count() if a.game.kind=='drawing' else (GameAttempt.objects.filter(profile=p,game=a.game,assignment=a,started_at__gte=a.assigned_at).count() if a.game.kind in GAME_TYPES else 0)
@@ -223,7 +260,9 @@ def challenges(request):
     p=require_role(request,['youth'])
     if not p:return ok({'detail':'Forbidden'},403)
     now=timezone.now(); programme=active_programme_for(p)
-    qs=GameAssignment.objects.filter(game__programme=programme,active=True).filter(models.Q(target_profile=p)|models.Q(target_group__members=p)).select_related('game').order_by('game__start_at','game__due_at')
+    qs=GameAssignment.objects.filter(game__programme=programme,active=True).filter(
+        models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
+    ).select_related('game').order_by('game__id', '-target_profile_id', '-assigned_at', '-id')
     seen=set(); items=[]
     for a in qs:
         g=a.game
@@ -252,7 +291,9 @@ def game_start(request):
     try: game_id=int(body.get('gameId')); assignment_id=int(body.get('assignmentId'))
     except (TypeError,ValueError): return ok({'detail':'Invalid game assignment'},400)
     programme=active_programme_for(p); now=timezone.now()
-    assignment=GameAssignment.objects.filter(id=assignment_id,game_id=game_id,active=True,game__programme=programme).filter(models.Q(target_profile=p)|models.Q(target_group__members=p)).select_related('game').first()
+    assignment=GameAssignment.objects.filter(id=assignment_id,game_id=game_id,active=True,game__programme=programme).filter(
+        models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
+    ).select_related('game').first()
     if not assignment:return ok({'detail':'This game is not assigned to you.'},403)
     game=assignment.game
     if game.kind not in GAME_TYPES:return ok({'detail':'This game type is not playable.'},400)
@@ -422,7 +463,9 @@ def skills(request):
         try: skill=Skill.objects.get(id=int(sid),programme=programme,active=True)
         except (TypeError,ValueError,Skill.DoesNotExist): return ok({'detail':'Skill not found'},404)
         skill.active=False; skill.save(update_fields=['active']); SkillAssignment.objects.filter(skill=skill,active=True).update(active=False)
-        AuditLog.objects.create(actor=request.user,action='skill_deleted',target=str(skill.id),detail={}); return ok({'ok':True})
+        AuditLog.objects.create(actor=request.user,action='skill_deleted',target=str(skill.id),detail={})
+        programme.save(update_fields=['updated_at'])
+        return ok({'ok':True})
     try: skill=Skill.objects.get(id=int(sid),programme=programme) if sid is not None else None
     except (TypeError,ValueError,Skill.DoesNotExist): return ok({'detail':'Skill not found'},404)
     name=str(body.get('name','')).strip()[:100]; description=str(body.get('description','')).strip()[:240]
@@ -450,6 +493,7 @@ def skills(request):
     skill.milestone_records.all().delete()
     for i,m in enumerate(clean): SkillMilestone.objects.create(skill=skill,name=m['name'],progress=m['progress'],xp=m['xp'],reward=m['reward'],order=i)
     AuditLog.objects.create(actor=request.user,action='skill_configured',target=str(skill.id),detail={'name':skill.name,'milestones':len(clean)})
+    programme.save(update_fields=['updated_at'])
     return ok({'skill':{'id':skill.id,'name':skill.name,'description':skill.description,'activity_url':skill.activity_url,'xp_reward':skill.xp_reward,'milestones':[{'id':m.id,'name':m.name,'progress':m.progress,'xp':m.xp,'rewardId':m.reward_id,'reward':m.reward.name if m.reward_id else ''} for m in skill.milestone_records.all()]}},201 if sid is None else 200)
 
 @require_http_methods(["POST","DELETE"])
@@ -461,7 +505,9 @@ def skill_assign(request):
     if request.method=='DELETE':
         try: assignment=SkillAssignment.objects.get(id=int(body.get('id')),skill__programme=programme)
         except (TypeError,ValueError,SkillAssignment.DoesNotExist):return ok({'detail':'Skill assignment not found'},404)
-        assignment.active=False; assignment.save(update_fields=['active']); return ok({'ok':True})
+        assignment.active=False; assignment.save(update_fields=['active'])
+        programme.save(update_fields=['updated_at'])
+        return ok({'ok':True})
     try: skill=Skill.objects.get(id=int(body.get('skillId')),programme=programme,active=True)
     except (TypeError,ValueError,Skill.DoesNotExist):return ok({'detail':'Skill not found'},404)
     profile_id=body.get('profileId'); group_id=body.get('groupId')
@@ -478,6 +524,7 @@ def skill_assign(request):
         for member in target.members.filter(id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id')):
             ProfileSkill.objects.get_or_create(profile=member,skill=skill)
             create_notification(profile=member,title='New skill assigned',body=f'{skill.name} has been added to your Skills.',kind='skill',url='/skills')
+    programme.save(update_fields=['updated_at'])
     return ok({'ok':True,'assignmentId':a.id})
 
 @require_http_methods(["POST"])
@@ -507,13 +554,17 @@ def skill_progress(request):
         if progress>=milestone.progress and milestone.id not in completed: completed.add(milestone.id); newly.append(milestone)
     was_completed=bool(ps.completed)
     ps.progress=progress; ps.completed=progress>=100; ps.completed_milestones=sorted(completed); ps.save()
+    target.save(update_fields=['updated_at'])
     if ps.completed and not was_completed:
         create_notification(profile=target,title='Skill completed!',body=f'{skill.name} is complete. Great work!',kind='achievement',url='/activity')
     awarded=[]
     for m in newly:
         if m.xp: award_xp(target=target,actor=request.user,amount=m.xp,source='skill-milestone',reason=f'Skill: {skill.name} — {m.name}',programme=programme)
         if m.reward_id:
-            RewardAssignment.objects.update_or_create(reward=m.reward,target_profile=target,defaults={'assigned_by':request.user,'active':True})
+            RewardAssignment.objects.update_or_create(
+                reward=m.reward, target_profile=target,
+                defaults={'assigned_by':request.user, 'active':True, 'awards_remaining':m.reward.awards},
+            )
             create_notification(profile=target,title='Milestone reward unlocked',body=f'{m.reward.name} is now available.',kind='reward',url='/rewards')
         awarded.append({'id':m.id,'name':m.name,'xp':m.xp,'rewardId':m.reward_id,'reward':m.reward.name if m.reward_id else ''})
     return ok({'progress':ps.progress,'completed':ps.completed,'completedMilestones':sorted(completed),'awarded':awarded})
@@ -540,8 +591,8 @@ def rewards(request):
     qs=Reward.objects.filter(programme=programme,active=True).filter(models.Q(start_at__isnull=True)|models.Q(start_at__lte=now)).filter(models.Q(end_at__isnull=True)|models.Q(end_at__gte=now))
     items=[]
     for r in qs:
-        awards=r.awards if isinstance(r.awards,list) else []
-        available=sum(max(0,int(a.get('remaining',1 if 'remaining' not in a else 0) or 0)) for a in awards if isinstance(a,dict) and a.get('available',True) and str(a.get('name','')).strip())
+        awards=fresh_reward_inventory(r)
+        available=sum(max(0,int(a.get('remaining',a.get('quantity',1)) or 0)) for a in awards if isinstance(a,dict) and a.get('available',True) and str(a.get('name','')).strip())
         # Prefer the direct assignment created for this player. Group
         # assignments remain supported as a fallback.
         assignment=RewardAssignment.objects.filter(
@@ -549,17 +600,20 @@ def rewards(request):
         ).order_by('-assigned_at','-pk').first()
         if not assignment:
             assignment=RewardAssignment.objects.filter(
-                reward=r,active=True,target_group__members=p
+                reward=r,active=True,target_group__members=p,target_group__programme=programme
             ).order_by('-assigned_at','-pk').first()
 
         # A previous claim consumes only its own assignment, not future
-        # assignments of the same reward.
-        if (
-            assignment
-            and (available or int(r.fallback_xp or 0) > 0)
-            and not ScratchClaim.objects.filter(reward_assignment=assignment,profile=p).exists()
-        ):
-            items.append({'id':r.id,'name':r.name,'description':r.description,'cost_xp':r.cost_xp,'awardCount':available,'fallbackXp':r.fallback_xp,'end_at':r.end_at})
+        # assignments of the same reward. Each assignment owns its own stock.
+        if assignment and not ScratchClaim.objects.filter(reward_assignment=assignment, profile=p).exists():
+            inventory = assignment.awards_remaining if isinstance(assignment.awards_remaining, list) else awards
+            available = sum(
+                max(0, int(a.get('remaining', a.get('quantity', 1)) or 0))
+                for a in inventory
+                if isinstance(a, dict) and a.get('available', True) and str(a.get('name', '')).strip()
+            )
+            if available or int(r.fallback_xp or 0) > 0:
+                items.append({'id':r.id,'name':r.name,'description':r.description,'cost_xp':r.cost_xp,'awardCount':available,'fallbackXp':r.fallback_xp,'end_at':r.end_at})
     return ok({'items':items})
 
 @require_http_methods(["POST"])
@@ -571,9 +625,12 @@ def scratch_claim(request):
     try: rid=int(body.get('rewardId'))
     except (TypeError,ValueError): return ok({'detail':'Invalid scratch card'},400)
     now=timezone.now()
+    programme=active_programme_for(p)
+    if not programme:
+        return ok({'detail':'No active programme'},400)
     with transaction.atomic():
         reward=(Reward.objects.select_for_update()
-            .filter(pk=rid,programme=p.programme,active=True)
+            .filter(pk=rid,programme=programme,active=True)
             .filter(models.Q(start_at__isnull=True)|models.Q(start_at__lte=now))
             .filter(models.Q(end_at__isnull=True)|models.Q(end_at__gte=now)).first())
         if not reward:return ok({'detail':'Scratch card is not active'},400)
@@ -582,18 +639,29 @@ def scratch_claim(request):
         ).order_by('-assigned_at','-pk').first()
         if not assignment:
             assignment=RewardAssignment.objects.select_for_update(of=("self",)).filter(
-                reward=reward,active=True,target_group__members=p
+                reward=reward,active=True,target_group__members=p,target_group__programme=programme
             ).order_by('-assigned_at','-pk').first()
 
         if not assignment:
             return ok({'detail':'This scratch card is not assigned to you or your group'},403)
+        if assignment.target_group_id and not ScratchClaim.objects.filter(reward_assignment=assignment, profile=p).exists():
+            # Group awards are one entitlement per member. Materialize a personal
+            # assignment so one member's scratch cannot consume another member's stock.
+            personal, _ = RewardAssignment.objects.get_or_create(
+                reward=reward, target_profile=p, active=True,
+                defaults={
+                    'assigned_by': assignment.assigned_by,
+                    'awards_remaining': assignment.awards_remaining if isinstance(assignment.awards_remaining, list) else fresh_reward_inventory(reward),
+                },
+            )
+            assignment = RewardAssignment.objects.select_for_update().get(pk=personal.pk)
         if ScratchClaim.objects.filter(reward_assignment=assignment,profile=p).exists():
             return ok({'detail':'You have already claimed this assignment'},409)
-        awards=reward.awards if isinstance(reward.awards,list) else []
+        awards = assignment.awards_remaining if isinstance(assignment.awards_remaining, list) else fresh_reward_inventory(reward)
         available=[]
         for a in awards:
             if not isinstance(a,dict) or not a.get('available',True) or not str(a.get('name','')).strip(): continue
-            try: remaining=int(a.get('remaining',0) or 0)
+            try: remaining=int(a.get('remaining', a.get('quantity', 1)) or 0)
             except (TypeError,ValueError): remaining=0
             if remaining>0: available.append(a)
         award_type='xp'
@@ -607,7 +675,7 @@ def scratch_claim(request):
             for candidate in available:
                 try: weight=max(1,min(100,int(candidate.get('weightage',candidate.get('weight',1)) or 1)))
                 except (TypeError,ValueError): weight=1
-                try: remaining=max(1,int(candidate.get('remaining',0) or 0))
+                try: remaining=max(1,int(candidate.get('remaining', candidate.get('quantity', 1)) or 0))
                 except (TypeError,ValueError): remaining=1
                 total_weight += remaining * weight
                 weighted.append((candidate,total_weight))
@@ -618,11 +686,15 @@ def scratch_claim(request):
             if award_type not in {'xp','physical','voucher','other'}: award_type='other'
             try: amount=max(0,int(award.get('xp',0) or 0))
             except (TypeError,ValueError): amount=0
-            award['remaining']=max(0,int(award.get('remaining',0) or 0)-1)
-            reward.awards=awards; reward.save(update_fields=['awards'])
+            award['remaining']=max(0,int(award.get('remaining', award.get('quantity', 1)) or 0)-1)
+            assignment.awards_remaining = awards
+            assignment.save(update_fields=['awards_remaining'])
+        if assignment.awards_remaining is None:
+            assignment.awards_remaining = awards
+            assignment.save(update_fields=['awards_remaining'])
         claim=ScratchClaim.objects.create(reward=reward,profile=p,reward_assignment=assignment,award_name=award_name,award_type=award_type,amount=amount)
         if amount:
-            award_xp(target=p,actor=request.user,amount=amount,source='scratch-card',reason=f'Scratch card: {award_name}',notify=False,programme=reward.programme)
+            award_xp(target=p,actor=request.user,amount=amount,source='scratch-card',reason=f'Scratch card: {award_name}',notify=False,programme=programme)
         reward_title='Scratch card reward'
         reward_body=(f'{award_name} · +{amount} XP' if amount else f'{award_name} revealed')
         # If the assignment notification has not been shown yet, turn that pending
@@ -658,7 +730,30 @@ def drawing_submit(request):
     if client_request_id:
         existing=DrawingSubmission.objects.filter(profile=p,client_request_id=client_request_id).first()
         if existing:
-            return ok({'id':str(existing.id),'status':existing.status,'score':existing.score,'accuracy':int(existing.feedback.split('%',1)[0].split()[-1]) if '%' in existing.feedback else existing.score,'attemptXp':existing.score,'xp':existing.score,'awardedXp':existing.score,'selectedScore':existing.score,'attemptsRemaining':max(0,int(locked_assignment.game.retries_per_player or 1)-(locked_attempts+1)),'finalAttempt':(locked_attempts+1)>=int(locked_assignment.game.retries_per_player or 1),'scoringPolicy':existing.game.scoring_policy if existing.game_id else 'last','message':f'{existing.score} XP awarded.' if existing.score else 'Drawing recorded. No XP awarded.','alreadyCompleted':True})
+            game = existing.game
+            if game is None:
+                return ok({'id':str(existing.id),'status':existing.status,'score':existing.score,'attemptsRemaining':0,'finalAttempt':True,'message':'Drawing already recorded.','alreadyCompleted':True})
+            active_assignment = GameAssignment.objects.filter(
+                game=game, active=True,
+            ).filter(models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=game.programme)).order_by(
+                '-target_profile_id', '-assigned_at', '-id'
+            ).first()
+            attempts_used = DrawingSubmission.objects.filter(
+                profile=p, game=game,
+                created_at__gte=active_assignment.assigned_at if active_assignment else existing.created_at,
+            ).count()
+            retries = int(game.retries_per_player or 1)
+            remaining = max(0, retries - attempts_used)
+            return ok({
+                'id':str(existing.id), 'status':existing.status, 'score':existing.score,
+                'accuracy':int(existing.feedback.split('%',1)[0].split()[-1]) if '%' in existing.feedback else existing.score,
+                'attemptXp':existing.score, 'xp':existing.score, 'awardedXp':existing.score,
+                'selectedScore':existing.score, 'attemptsUsed':attempts_used,
+                'attemptsRemaining':remaining, 'finalAttempt':remaining == 0,
+                'scoringPolicy':game.scoring_policy if game else 'last',
+                'message':f'{existing.score} XP awarded.' if existing.score else 'Drawing recorded. No XP awarded.',
+                'alreadyCompleted':True,
+            })
     strokes=body.get("strokes")
     if not isinstance(strokes,list) or not strokes or len(strokes)>12:
         return ok({"detail":"Please draw the target shape before submitting."},400)
@@ -681,7 +776,11 @@ def drawing_submit(request):
         return ok({'detail':'Too many drawing submissions. Try again later.'},429)
     programme=active_programme_for(p); now=timezone.now(); game_id=body.get('gameId')
     game_filter={'game__id':game_id} if game_id else {}
-    assignment=GameAssignment.objects.filter(active=True,game__programme=programme,game__kind='drawing',**game_filter).filter(models.Q(target_profile=p)|models.Q(target_group__members=p)).filter(models.Q(game__start_at__isnull=True)|models.Q(game__start_at__lte=now)).filter(models.Q(game__end_at__isnull=True)|models.Q(game__end_at__gte=now)).select_related('game').order_by('-assigned_at').first()
+    assignment_id=body.get('assignmentId')
+    assignment_filter={'id':assignment_id} if assignment_id not in (None, '') else {}
+    assignment=GameAssignment.objects.filter(active=True,game__programme=programme,game__kind='drawing',**game_filter,**assignment_filter).filter(
+        models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
+    ).filter(models.Q(game__start_at__isnull=True)|models.Q(game__start_at__lte=now)).filter(models.Q(game__end_at__isnull=True)|models.Q(game__end_at__gte=now)).select_related('game').order_by('-target_profile_id','-assigned_at','-id').first()
     if not assignment:return ok({'detail':'The selected drawing game has not been assigned to you or your group, or is outside its active time.'},403)
     attempts=DrawingSubmission.objects.filter(profile=p,game=assignment.game,created_at__gte=assignment.assigned_at).count()
     if attempts>=assignment.game.retries_per_player:return ok({'detail':f'No retries remaining. You used {attempts} of {assignment.game.retries_per_player} attempts.'},400)

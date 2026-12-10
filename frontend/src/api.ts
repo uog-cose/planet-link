@@ -13,8 +13,17 @@ export function hasClientSessionCookie() {
 }
 let refreshing: Promise<boolean> | null = null;
 let clientAuthenticated = false;
+const CLIENT_ACTIVITY_KEY = "yq_last_activity_at";
 export function setClientAuthenticated(value: boolean) {
   clientAuthenticated = value;
+}
+export function startClientSession() {
+  clientAuthenticated = true;
+  try {
+    localStorage.setItem(CLIENT_ACTIVITY_KEY, String(Date.now()));
+  } catch {
+    // Server-side idle enforcement remains authoritative when storage is unavailable.
+  }
 }
 const LOGGED_OUT_ALLOWED_PREFIXES = [
   "/auth/",

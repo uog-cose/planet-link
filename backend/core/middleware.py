@@ -1,22 +1,90 @@
+import hashlib
 import json
 import logging
 import re
 import uuid
+from datetime import datetime, timedelta, timezone as datetime_timezone
 from django.http import JsonResponse, HttpResponse
 from django.db import IntegrityError
 from django.utils import timezone
-from datetime import timedelta
-from .models import IdempotencyRecord
+from .models import IdempotencyRecord, RefreshToken
+from .session import IDLE_ACTIVITY_SESSION_KEY, IDLE_TIMEOUT_SECONDS
 
 logger = logging.getLogger('youthquest.request')
 _REQUEST_ID = re.compile(r'^[A-Za-z0-9._:-]{1,64}$')
 
 IDEMPOTENCY_METHODS={'POST','PUT','PATCH','DELETE'}
-IDEMPOTENCY_EXCLUDE={'/api/auth/login/','/api/auth/refresh/','/api/auth/logout/','/api/csrf/'}
+IDEMPOTENCY_EXCLUDE={'/api/auth/login/','/api/auth/refresh/','/api/auth/logout/','/api/auth/activity/','/api/csrf/'}
 
 def _idempotency_key(request):
     key=request.headers.get('X-Idempotency-Key','').strip()
     return key if _REQUEST_ID.fullmatch(key) else None
+
+
+class IdleSessionMiddleware:
+    """Enforce the 12-hour inactivity limit before any authenticated API work.
+
+    Activity timestamps are written only by the explicit activity endpoint;
+    dashboard polling and background refreshes therefore cannot keep a session
+    alive indefinitely. Refresh-token validation provides the same protection
+    when the Django session cookie has already expired.
+    """
+
+    EXEMPT_PATHS = {"/api/auth/login/", "/api/csrf/", "/api/health/"}
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        user = getattr(request, "user", None)
+        if (not request.path.startswith("/api/") or not user
+                or not user.is_authenticated or request.path in self.EXEMPT_PATHS):
+            return self.get_response(request)
+
+        now = timezone.now()
+        last_activity = request.session.get(IDLE_ACTIVITY_SESSION_KEY)
+        if last_activity is None:
+            # Existing sessions predate this policy. Recover their best available
+            # activity time from the refresh token rather than expiring everyone
+            # immediately on deployment.
+            raw_token = request.COOKIES.get("yq_refresh", "")
+            if raw_token:
+                token = RefreshToken.objects.filter(
+                    token_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
+                    revoked_at__isnull=True,
+                ).first()
+                if token:
+                    last_activity = (token.last_activity_at or token.last_used_at or token.created_at).timestamp()
+            if last_activity is None:
+                last_activity = now.timestamp()
+            request.session[IDLE_ACTIVITY_SESSION_KEY] = last_activity
+            remember_me = bool(request.session.get("remember_me", True))
+            request.session.set_expiry(IDLE_TIMEOUT_SECONDS if remember_me else 0)
+
+        try:
+            last_activity_at = datetime.fromtimestamp(float(last_activity), tz=datetime_timezone.utc)
+        except (TypeError, ValueError, OverflowError, OSError):
+            last_activity_at = now
+            request.session[IDLE_ACTIVITY_SESSION_KEY] = now.timestamp()
+
+        if (now - last_activity_at).total_seconds() >= IDLE_TIMEOUT_SECONDS:
+            raw_token = request.COOKIES.get("yq_refresh", "")
+            if raw_token:
+                token = RefreshToken.objects.filter(
+                    token_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
+                ).first()
+                if token:
+                    RefreshToken.objects.filter(
+                        family_id=token.family_id, revoked_at__isnull=True,
+                    ).update(revoked_at=now)
+
+            from django.contrib.auth import logout
+            logout(request)
+            response = JsonResponse({"detail": "Your session expired after 12 hours of inactivity. Please sign in again."}, status=401)
+            response.delete_cookie("yq_refresh", path="/")
+            return response
+
+        return self.get_response(request)
 
 
 class RequestIdMiddleware:

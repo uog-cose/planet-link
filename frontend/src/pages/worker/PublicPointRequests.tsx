@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, MessageSquare, Star, X, Inbox } from "lucide-react";
+import { Check, MessageSquare, Star, X, Inbox, Mail } from "lucide-react";
 import { api } from "../../api";
 import { Button } from "../../components/ui";
 import { CollapsibleCard } from "../../components/CollapsibleCard";
@@ -101,6 +101,7 @@ export function PublicPointRequests() {
                   <b>{x.name}</b>
                   {x.organisation ? ` · ${x.organisation}` : ""}
                 </span>
+                {x.email && <a className="public-request-email" href={`mailto:${x.email}`}><Mail size={14} /> {x.email}</a>}
                 {x.comment && <p>“{x.comment}”</p>}
                 <small className="muted">
                   {new Date(x.createdAt).toLocaleString()}

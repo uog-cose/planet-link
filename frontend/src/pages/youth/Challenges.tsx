@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
+import { useLiveDashboard } from "../../hooks/useLiveDashboard";
 import { Card, Pill } from "../../components/ui";
 import {
   Clock,
@@ -45,11 +46,11 @@ export function Challenges() {
   const [items, setItems] = useState<any[]>([]),
     [query, setQuery] = useState(""),
     [filter, setFilter] = useState("all");
-  useEffect(() => {
-    api<any>("/challenges/")
-      .then((x) => setItems(Array.isArray(x.items) ? x.items : []))
-      .catch(() => setItems([]));
-  }, []);
+  const load = () => api<any>("/challenges/")
+    .then((x) => setItems(Array.isArray(x.items) ? x.items : []))
+    .catch(() => setItems([]));
+  useEffect(() => { void load(); }, []);
+  useLiveDashboard("dashboard", () => { void load(); });
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const rank: any = { live: 0, upcoming: 1, completed: 2, unavailable: 3 };

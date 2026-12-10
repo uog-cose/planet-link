@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../../api";
+import { useLiveDashboard } from "../../hooks/useLiveDashboard";
 import { flushOfflineQueue, queueWrite } from "../../offlineQueue";
 import { Button, Card, Pill } from "../../components/ui";
 import { EmptyCard } from "../../components/EmptyCard";
@@ -58,6 +59,7 @@ export function Drawings({ liveTick = 0 }: { liveTick?: number }) {
   useEffect(() => {
     load();
   }, [liveTick, requestedAssignmentId]);
+  useLiveDashboard("dashboard", () => { void load(); });
   const guideDots = (shape: string) => {
     const common = [
       ["18%", "22%"],
@@ -195,6 +197,7 @@ export function Drawings({ liveTick = 0 }: { liveTick?: number }) {
           method: "POST",
           body: JSON.stringify({
             gameId: game.id,
+            assignmentId: requestedAssignmentId ? Number(requestedAssignmentId) : undefined,
             strokes: previewStrokes,
             preview: true,
           }),
@@ -213,6 +216,7 @@ export function Drawings({ liveTick = 0 }: { liveTick?: number }) {
     if (!game) return;
     const request = {
       gameId: game.id,
+      assignmentId: requestedAssignmentId ? Number(requestedAssignmentId) : undefined,
       strokes: strokes.current,
       preview: false,
     };
