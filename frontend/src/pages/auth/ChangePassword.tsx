@@ -5,7 +5,7 @@ import { api, setClientAuthenticated } from "../../api";
 import { Button, Card } from "../../components/ui";
 import { useToast } from "../../components/ToastProvider";
 
-export function ChangePassword() {
+export function ChangePassword({ onLoggedOut }: { onLoggedOut?: () => void }) {
   const nav = useNavigate();
   const { show } = useToast();
   const [current, setCurrent] = useState("");
@@ -29,20 +29,14 @@ export function ChangePassword() {
     }
     setBusy(true);
     try {
-      const r = await api<any>("/auth/change-password/", {
+      await api<any>("/auth/change-password/", {
         method: "POST",
         body: JSON.stringify({ currentPassword: current, password: next }),
       });
-      setClientAuthenticated(true);
-      show("Password changed successfully.", "success");
-      nav(
-        r.user?.role === "admin"
-          ? "/admin"
-          : r.user?.role === "worker"
-            ? "/worker"
-            : "/",
-        { replace: true },
-      );
+      setClientAuthenticated(false);
+      onLoggedOut?.();
+      show("Password changed successfully. Please sign in with your new password.", "success");
+      nav("/login?passwordChanged=success", { replace: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to change password.");
     } finally {

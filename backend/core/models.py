@@ -287,6 +287,9 @@ class RewardAssignment(models.Model):
     target_group=models.ForeignKey(Group,on_delete=models.CASCADE,null=True,blank=True,related_name='reward_assignments')
     assigned_by=models.ForeignKey(User,on_delete=models.PROTECT,related_name='reward_assignments_created')
     assigned_at=models.DateTimeField(auto_now_add=True)
+    # Each recipient gets an independent copy of the configured award stock.
+    # Null preserves compatibility with assignments created before this field.
+    awards_remaining=models.JSONField(null=True,blank=True,default=None)
     active=models.BooleanField(default=True)
 
     class Meta:
@@ -465,6 +468,7 @@ class RefreshToken(models.Model):
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
+    last_activity_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
     replaced_by = models.UUIDField(null=True, blank=True)
 
@@ -552,6 +556,7 @@ class PublicPointRequest(models.Model):
     name=models.CharField(max_length=80)
     organisation=models.CharField(max_length=1000,blank=True)
     comment=models.TextField(max_length=500,blank=True)
+    email=models.EmailField(max_length=254)
     rating=models.PositiveSmallIntegerField()
     status=models.CharField(max_length=20,choices=STATUS_CHOICES,default='pending')
     assigned_amount=models.PositiveIntegerField(null=True,blank=True)

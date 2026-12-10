@@ -3,6 +3,7 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../../api";
+import { useLiveDashboard } from "../../hooks/useLiveDashboard";
 import { t } from "../../i18n";
 import { Card, Pill } from "../../components/ui";
 import { celebrateAward } from "../../components/AwardCelebration";
@@ -154,6 +155,7 @@ export function Rewards({ liveTick = 0 }: { liveTick?: number }) {
   useEffect(() => {
     loadRewards();
   }, [liveTick]);
+  useLiveDashboard("dashboard", () => { void loadRewards(); });
   useEffect(() => {
     document.body.style.overflow = revealed ? "hidden" : "";
     return () => {

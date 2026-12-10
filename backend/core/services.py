@@ -127,6 +127,23 @@ def create_notification(*, profile, title, body, kind='info', url='/notification
     return notification
 
 
+def fresh_reward_inventory(reward):
+    """Create a clean per-assignment copy of a reward's configured quantities."""
+    source = reward.awards if isinstance(reward.awards, list) else []
+    inventory = []
+    for item in source:
+        if not isinstance(item, dict):
+            continue
+        award = dict(item)
+        try:
+            quantity = max(0, int(award.get('quantity', 1) or 0))
+        except (TypeError, ValueError):
+            quantity = 1
+        award['remaining'] = quantity if award.get('available', True) else 0
+        inventory.append(award)
+    return inventory
+
+
 def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, notify=True, programme=None):
     """Award XP against one programme ledger without leaking totals across memberships."""
     amount = int(round(amount * float(group_multiplier)))
@@ -206,10 +223,24 @@ def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, not
                 if reward:
                     assignment, created = RewardAssignment.objects.get_or_create(
                         reward=reward, target_profile=target, active=True,
-                        defaults={'assigned_by': actor, 'target_group': None},
+                        defaults={'assigned_by': actor, 'target_group': None, 'awards_remaining': fresh_reward_inventory(reward)},
                     )
                     if created:
                         create_notification(profile=target, title='Award unlocked!', body=f'{reward.name} is now available.', kind='reward', url='/rewards')
+            raw_bonus_xp = milestone.get('bonusXp', 0)
+            if raw_bonus_xp in (None, ''):
+                raw_bonus_xp = 0
+            if isinstance(raw_bonus_xp, bool):
+                continue
+            try:
+                bonus_xp = int(raw_bonus_xp)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if bonus_xp > 0 and str(raw_bonus_xp).strip() == str(bonus_xp):
+                award_xp(
+                    target=target, actor=actor, amount=bonus_xp, source='milestone-bonus',
+                    reason=f'Milestone bonus: {tier}', notify=False, programme=programme,
+                )
     if notify and progress.level > old_level:
         create_notification(profile=target, title=f'Level {progress.level} reached!', body='You have reached a new level.', kind='level', url='/')
     return tx, target
@@ -445,7 +476,11 @@ def scheduled_attendance_streak(profile, programme=None, moment=None):
     attended = set(Attendance.objects.filter(
         participant=profile, programme=programme, attendance_date__lte=today
     ).values_list('attendance_date', flat=True))
-    cursor = today
+    # Today's scheduled opportunity is still open until the local day ends.
+    # Do not break an otherwise-live streak merely because the member has not
+    # checked in yet today; completed days remain the source of truth.
+    today_days = _resolve_attendance_days(profile, programme, today, history, groups)
+    cursor = today - timedelta(days=1) if today.weekday() in today_days and today not in attended else today
     streak = 0
     # A safety cap avoids unbounded date iteration for old accounts.
     for _ in range(3660):

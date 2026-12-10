@@ -5,7 +5,7 @@ from .notifications import notification_events
 
 urlpatterns = [
     path('health/', health), path('csrf/', csrf), path('live/events/', live_events),
-    path('auth/login/', login), path('auth/refresh/', refresh), path('auth/logout/', logout), path('auth/me/', me),
+    path('auth/login/', login), path('auth/refresh/', refresh), path('auth/logout/', logout), path('auth/me/', me), path('auth/activity/', activity),
     path('dashboard/', dashboard), path('xp/', xp), path('challenges/', challenges), path('games/start/', game_start), path('games/submit/', game_submit), path('skills/', skills), path('skills/progress/', skill_progress), path('skills/assign/', skill_assign), path('rewards/', rewards), path('scratch/claim/', scratch_claim),
     path('notifications/', notifications), path('notifications/events/', notification_events), path('approvals/count/', approval_counts), path('notifications/pending-popups/', notification_pending_popups), path('notifications/popup-delivered/', notification_popup_delivered), path('attendance/session/', attendance_session), path('attendance/scan/', attendance_scan), path('attendance/schedule/', attendance_schedule), path('event-attendance/', event_attendance),
     path('public/theme/', public_theme), path('admin/overview/', admin_overview), path('admin/instances/', admin_instances), path('admin/audit/', admin_audit_logs), path('admin/config/', admin_config), path('admin/theme-presets/', admin_theme_presets), path('public/instances/', public_instances), path('public/', public_dashboard), path('public/award/', public_award), path('public/points-info/', public_points_info), path('public/points-request/', public_points_request),

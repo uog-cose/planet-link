@@ -350,6 +350,7 @@ const navByRole: Record<
   youth: [
     ["/", "home", Home],
     ["/games", "challenges", Gamepad2],
+    // ["/skills", "skills", Target],
     ["/rewards", "rewards", Gift],
     ["/activity", "recentlyEarned", History],
     ["/points-qr", "pointsQr", QrCode],
@@ -643,11 +644,8 @@ export function Shell({
             <Route path="/games" element={<Challenges />} />
             <Route path="/games/:assignmentId" element={<BenchmarkGame />} />
             <Route path="/rewards" element={<Rewards />} />
-            <Route path="/skills" element={<Navigate to="/games" replace />} />
-            <Route
-              path="/drawings"
-              element={<Navigate to="/games" replace />}
-            />
+            <Route path="/skills" element={<Skills />} />
+            <Route path="/drawings" element={<Drawings />} />
             <Route path="/activity" element={<Activity />} />
             <Route path="/profile" element={<Explorer />} />
             <Route

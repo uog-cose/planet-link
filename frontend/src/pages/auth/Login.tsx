@@ -1,7 +1,7 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { api, getCsrf, setClientAuthenticated } from "../../api";
+import { api, getCsrf, setClientAuthenticated, startClientSession } from "../../api";
 import { t } from "../../i18n";
 import { CONFIG } from "../../config";
 import {
@@ -63,6 +63,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
         method: "POST",
         body: JSON.stringify({ username, password, rememberMe }),
       });
+      startClientSession();
       setClientAuthenticated(true);
       onLogin(x.user);
       nav(x.user.mustChangePassword ? "/change-password" : returnTo, {
@@ -170,7 +171,10 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
             {/* Local development quick login */}
             {CONFIG.env === "local" && CONFIG.quickLogin && (
               <DevQuickLogin
-                onLogin={onLogin}
+                onLogin={(user) => {
+                  startClientSession();
+                  onLogin(user);
+                }}
                 navigate={nav}
                 returnTo={returnTo}
               />

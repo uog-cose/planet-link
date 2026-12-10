@@ -452,6 +452,15 @@ def admin_config(request):
         if not valid_milestones:
             return ok({'detail':'Milestones must be named objects with non-negative XP thresholds and valid colours'},400)
         for milestone in milestones:
+            raw_bonus_xp = milestone.get('bonusXp', 0)
+            if raw_bonus_xp in (None, ''):
+                raw_bonus_xp = 0
+            if isinstance(raw_bonus_xp, bool) or not str(raw_bonus_xp).strip().isdigit():
+                return ok({'detail':'Milestone bonus XP must be a non-negative whole number'},400)
+            try:
+                milestone['bonusXp'] = int(raw_bonus_xp)
+            except (TypeError, ValueError, OverflowError):
+                return ok({'detail':'Milestone bonus XP must be a non-negative whole number'},400)
             reward_id = milestone.get('rewardId')
             if reward_id not in (None, ''):
                 try: reward_id = int(reward_id)

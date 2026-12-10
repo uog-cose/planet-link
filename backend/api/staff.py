@@ -3,6 +3,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, Sum
 from .common import *
 from core.game_engine import GAME_TYPES, DEFAULT_RANGES, ranges_are_valid
+from core.services import fresh_reward_inventory
 from core.models import GroupTierUnlock
 
 @require_http_methods(["GET"])
@@ -330,23 +331,23 @@ def staff_groups(request):
             member_qs=g.members.filter(id__in=profiles_in_programme(g.programme,include_inactive=True).values('id'))
             active_member_qs=member_qs.filter(user__is_active=True)
             member_ids=list(member_qs.values_list('id',flat=True))
-            # The group ledger is immutable. Membership edits must never reassign
-            # XP earned by a young person before they joined or after they left.
+            # Keep collective milestone XP on its immutable group ledger; the
+            # per-member average below uses current programme balances.
+            eligible_qs=member_qs if g.include_inactive_members else active_member_qs
+            eligible_people=list(eligible_qs.only('id', 'current_xp', 'programme_id'))
+            eligible_count=len(eligible_people)
             contribution_total=GroupXPContribution.objects.filter(group=g).aggregate(total=Sum('amount'))['total'] or 0
             total=max(0,int(g.historical_xp or 0)+int(contribution_total))
             if g.xp != total:
                 Group.objects.filter(pk=g.pk).update(xp=total)
                 g.xp=total
-            eligible_qs=member_qs if g.include_inactive_members else active_member_qs
-            eligible_people=list(eligible_qs.only('id'))
-            eligible_count=len(eligible_people)
-            scoring_xp=0
-            for person in eligible_people:
-                membership=GroupMembership.objects.filter(group=g,profile=person,status__in=['active','inactive'],left_at__isnull=True).order_by('-joined_at').first()
-                contributions=GroupXPContribution.objects.filter(group=g,transaction__target=person)
-                if membership: contributions=contributions.filter(created_at__gte=membership.joined_at)
-                scoring_xp += int(contributions.aggregate(total=Sum('amount'))['total'] or 0)
-            scoring_xp = max(0, scoring_xp + int(g.historical_xp or 0))
+            progress_by_profile = dict(ProgrammeMemberProgress.objects.filter(
+                programme=g.programme, profile_id__in=[person.id for person in eligible_people]
+            ).values_list('profile_id', 'current_xp'))
+            scoring_xp=max(0,sum(
+                int(progress_by_profile.get(person.id, person.current_xp if person.programme_id == g.programme_id else 0) or 0)
+                for person in eligible_people
+            ))
             average_xp=round(scoring_xp/eligible_count,2) if eligible_count else 0
             tiers=g.tier_targets if isinstance(g.tier_targets,list) else []
             valid_tiers=sorted([x for x in tiers if isinstance(x,dict) and str(x.get('name','')).strip() and str(x.get('xp','')).isdigit() and int(x.get('xp',0))>0],key=lambda x:int(x['xp']))
@@ -369,6 +370,7 @@ def staff_groups(request):
             group.name=new_name
             group.save(update_fields=['name'])
             AuditLog.objects.create(actor=request.user,programme=group.programme,action='group_renamed',target=str(group.id),detail={'previousName':previous_name,'newName':new_name})
+        group.programme.save(update_fields=['updated_at'])
         return ok({'ok':True,'id':group.id,'name':group.name})
     if not programme:return ok({'detail':'Select an active programme before creating a group'},400)
     name=str(body.get('name','')).strip()[:120]
@@ -383,6 +385,7 @@ def staff_groups(request):
     group.xp=0
     group.save(update_fields=['xp'])
     AuditLog.objects.create(actor=request.user,action='group_created',target=str(group.id),detail={'memberIds':list(members.values_list('id',flat=True))})
+    programme.save(update_fields=['updated_at'])
     return ok({'id':group.id,'name':group.name,'memberIds':list(members.values_list('id',flat=True))},201)
 
 @require_http_methods(["GET", "POST"])
@@ -468,6 +471,7 @@ def assign_group_members(request):
         contribution_total=GroupXPContribution.objects.filter(group=group).aggregate(total=Sum('amount'))['total'] or 0
         group.xp=max(0,int(group.historical_xp or 0)+int(contribution_total))
         group.save(update_fields=['xp','include_inactive_members'])
+    group.programme.save(update_fields=['updated_at'])
     newly_added=members.exclude(id__in=previous_ids)
     for member in newly_added: create_notification(profile=member,title='Group updated',body=f'You are now in {group.name}.',kind='group',url='/')
     AuditLog.objects.create(actor=request.user,programme=group.programme,action='group_membership_updated',target=str(group.id),detail={'addedProfileIds':list(newly_added.values_list('id',flat=True)),'removedProfileIds':sorted(removed_ids),'includeInactiveMembers':include_inactive_members,'reason':change_reason})
@@ -566,6 +570,7 @@ def staff_rewards(request):
         reward.name=name; reward.description=str(body.get('description',reward.description)).strip()[:240]; reward.start_at=start_at; reward.end_at=end_at; reward.awards=clean; reward.fallback_xp=fallback_xp
         reward.save(update_fields=['name','description','start_at','end_at','awards','fallback_xp'])
         AuditLog.objects.create(actor=request.user,action='scratch_card_reconfigured',target=str(reward.id),detail={'awardCount':len(clean)})
+        active_programme_for(actor).save(update_fields=['updated_at'])
         return ok({'ok':True,'id':reward.id})
     if body.get('action')=='delete':
         try: reward=Reward.objects.get(pk=int(body.get('rewardId')),programme=active_programme_for(actor),active=True)
@@ -575,6 +580,7 @@ def staff_rewards(request):
         reward.save(update_fields=['active'])
         RewardAssignment.objects.filter(reward=reward,active=True).update(active=False)
         AuditLog.objects.create(actor=request.user,action='scratch_card_deleted',target=str(reward_id),detail={'softDelete':True})
+        active_programme_for(actor).save(update_fields=['updated_at'])
         return ok({'ok':True})
     if body.get('action')=='assign':
         try:
@@ -628,6 +634,7 @@ def staff_rewards(request):
                         reward=locked_reward,
                         target_group=target,
                         assigned_by=request.user,
+                        awards_remaining=fresh_reward_inventory(locked_reward),
                         active=True,
                     )
                     for member in members:
@@ -635,6 +642,7 @@ def staff_rewards(request):
                             reward=locked_reward,
                             target_profile=member,
                             assigned_by=request.user,
+                            awards_remaining=fresh_reward_inventory(locked_reward),
                             active=True,
                         )
                         create_notification(
@@ -649,6 +657,7 @@ def staff_rewards(request):
                         reward=locked_reward,
                         target_profile=target,
                         assigned_by=request.user,
+                        awards_remaining=fresh_reward_inventory(locked_reward),
                         active=True,
                     )
                     create_notification(
@@ -672,6 +681,7 @@ def staff_rewards(request):
                     },
                 )
 
+            programme.save(update_fields=['updated_at'])
             return ok({
                 'assignmentId':assignment.id,
                 'updatedCount':len(members),
@@ -691,6 +701,7 @@ def staff_rewards(request):
             qs=RewardAssignment.objects.filter(reward=assignment.reward,active=True,target_profile_id__in=member_ids)
             deactivated += list(qs.values_list('id',flat=True)); qs.update(active=False)
         AuditLog.objects.create(actor=request.user,action='scratch_card_unassigned',target=str(assignment.reward_id),detail={'assignmentId':assignment.id,'deactivatedAssignmentIds':deactivated})
+        active_programme_for(actor).save(update_fields=['updated_at'])
         return ok({'ok':True,'deactivatedCount':len(deactivated)})
     name=str(body.get('name','')).strip()[:120]
     awards=body.get('awards',[])
@@ -738,6 +749,8 @@ def staff_rewards(request):
         start_at=timezone.now()
     r=Reward.objects.create(programme=active_programme_for(actor),name=name,description=str(body.get('description','')).strip()[:240],cost_xp=0,start_at=start_at,end_at=end_at,awards=clean,fallback_xp=fallback_xp,active=True)
     AuditLog.objects.create(actor=request.user,action='scratch_card_configured',target=str(r.id),detail={'awardCount':len(clean)})
+    programme = active_programme_for(actor)
+    programme.save(update_fields=['updated_at'])
     return ok({'id':r.id},201)
 
 @require_http_methods(["GET", "POST"])
@@ -823,6 +836,7 @@ def game_assignments(request):
                 'profileId':profile.id if profile else None,
                 'groupId':group.id if group else None,
             })
+        programme.save(update_fields=['updated_at'])
         return ok({'ok':True,'id':new_assignment.id,'previousAssignmentId':assignment.id,'active':True})
 
     if action == 'delete_game':
@@ -834,6 +848,7 @@ def game_assignments(request):
         game.assignments.filter(active=True).update(active=False)
         game.save(update_fields=['active'])
         AuditLog.objects.create(actor=request.user,action='game_deleted',target=str(game.id),detail={'title':game.title,'softDelete':True})
+        programme.save(update_fields=['updated_at'])
         return ok({'ok':True,'active':False})
 
     game_id = body.get('gameId')
@@ -924,6 +939,7 @@ def game_assignments(request):
         if 'active' in body: game.active=bool(body['active'])
         game.save()
         AuditLog.objects.create(actor=request.user,action='game_updated',target=str(game.id),detail={'title':game.title})
+        programme.save(update_fields=['updated_at'])
 
     # A game definition can be edited without assigning it again.
     profile_ids = body.get('profileIds') if isinstance(body.get('profileIds'), list) else None
@@ -968,6 +984,7 @@ def game_assignments(request):
         assignment=GameAssignment.objects.create(game=game,assigned_by=request.user,target_group=group,due_at=body.get('dueAt') or game.due_at)
         members=group.members.filter(id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id'))
         for member in members: create_notification(profile=member,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/challenges')
+        programme.save(update_fields=['updated_at'])
         return ok({'id':assignment.id,'count':1},201)
     raw_ids = profile_ids if profile_ids is not None else ([body.get('profileId')] if body.get('profileId') else [])
     try: raw_ids=[int(x) for x in raw_ids]
@@ -1015,4 +1032,5 @@ def game_assignments(request):
         ))
         create_notification(profile=profile,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/challenges')
     if not created:return ok({'detail':'This game is already assigned to the selected players'},409)
+    programme.save(update_fields=['updated_at'])
     return ok({'ids':[x.id for x in created],'count':len(created)},201)

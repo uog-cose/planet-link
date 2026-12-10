@@ -205,6 +205,7 @@ export function AdminConfig() {
             : 100,
           color: STATIC_COLORS.milestone,
           rewardId: "",
+          bonusXp: 0,
         },
       ],
     });
@@ -739,7 +740,7 @@ export function AdminConfig() {
             </Button>
           </div>
           {p.milestones.map((m: any, i: number) => (
-            <div className="milestone-editor" key={`${m.tier}-${i}`}>
+            <div className="milestone-editor programme-milestone-editor" key={i}>
               <label>
                 {t("tierName")}
                 <input
@@ -788,7 +789,7 @@ export function AdminConfig() {
                 />
               </label>
               <label>
-                Unlock award
+                Scratch card (optional)
                 <select
                   value={m.rewardId ?? ""}
                   onChange={(e) =>
@@ -814,6 +815,23 @@ export function AdminConfig() {
                     </option>
                   ))}
                 </select>
+              </label>
+              <label>
+                Bonus XP (optional)
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={m.bonusXp ?? 0}
+                  onChange={(e) =>
+                    setP((prev: any) => ({
+                      ...prev,
+                      milestones: prev.milestones.map((x: any, j: number) =>
+                        j === i ? { ...x, bonusXp: e.target.value === "" ? 0 : Number(e.target.value) } : x,
+                      ),
+                    }))
+                  }
+                />
               </label>
               <Button
                 variant="ghost"

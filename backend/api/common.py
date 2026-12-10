@@ -193,13 +193,15 @@ def theme_payload(programme):
     config = programme.theme_config if programme and theme == requested_theme and isinstance(programme.theme_config, dict) and programme.theme_config else default_theme
     return {'theme': theme, 'themeConfig': config}
 
-def issue_refresh_token(user, family_id=None):
+def issue_refresh_token(user, family_id=None, last_activity_at=None):
     raw = secrets.token_urlsafe(48)
+    now = timezone.now()
     token = RefreshToken.objects.create(
         user=user,
         token_hash=token_hash(raw),
         family_id=family_id or uuid.uuid4(),
-        expires_at=timezone.now() + timedelta(days=REFRESH_DAYS),
+        expires_at=now + timedelta(days=REFRESH_DAYS),
+        last_activity_at=last_activity_at or now,
     )
     return raw, token
 

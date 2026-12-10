@@ -208,6 +208,7 @@ def public_point_requests(request):
         "id": x.id,
         "gamertag": x.target.gamertag,
         "name": x.name,
+        "email": x.email,
         "organisation": x.organisation,
         "comment": x.comment,
         "rating": x.rating,

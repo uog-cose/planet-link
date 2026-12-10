@@ -22,6 +22,9 @@ def dev_login(request):
     if not user or not hasattr(user, "profile"):
         return ok({"detail": "Development account is not seeded"}, 404)
     dj_login(request, user)
+    request.session["remember_me"] = True
+    from core.session import mark_session_activity
+    mark_session_activity(request)
     raw, _ = issue_refresh_token(user)
     response = ok({"user": {"username": user.username, "role": user.profile.role, "gamertag": user.profile.gamertag}})
     set_refresh_cookie(response, raw)

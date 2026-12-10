@@ -13,6 +13,7 @@ export function PublicPointsRequest() {
   const [sent, setSent] = useState(false);
   const [form, setForm] = useState({
     name: "",
+    email: "",
     organisation: "",
     comment: "",
     rating: "",
@@ -49,6 +50,10 @@ export function PublicPointsRequest() {
     setError("");
     if (nameLetters < 3) {
       setError("Please enter a name containing at least 3 letters.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+      setError("Please enter a valid email address.");
       return;
     }
     if (orgWords > 50) {
@@ -128,6 +133,18 @@ export function PublicPointsRequest() {
             <small className="muted">{nameLetters}/3 letters minimum</small>
           </label>
           <label>
+            <span>Your email address</span>
+            <input
+              type="email"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              maxLength={254}
+              autoComplete="email"
+              required
+              placeholder="you@example.com"
+            />
+          </label>
+          <label>
             <span>
               Organisation <em>(optional)</em>
             </span>
@@ -189,8 +206,8 @@ export function PublicPointsRequest() {
           </Button>
         </form>
         <p className="public-points-privacy">
-          <UserRound size={15} /> Your feedback is reviewed by the Youth Quest
-          youth worker team. It does not create an account.
+          <UserRound size={15} /> Your email is shared with the Youth Quest
+          youth worker team so they can follow up about your feedback. It does not create an account.
         </p>
       </Card>
     </div>

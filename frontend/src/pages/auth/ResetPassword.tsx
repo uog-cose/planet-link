@@ -1,17 +1,17 @@
 import { FormEvent, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
-import { useSearchParams, Link } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, getCsrf, setClientAuthenticated } from "../../api";
 import { t } from "../../i18n";
 import { Button, Card } from "../../components/ui";
 
-export function ResetPassword() {
+export function ResetPassword({ onLoggedOut }: { onLoggedOut?: () => void }) {
   const [params] = useSearchParams();
+  const nav = useNavigate();
   const token = params.get("token") || "";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
-  const [done, setDone] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -33,8 +33,9 @@ export function ResetPassword() {
         method: "POST",
         body: JSON.stringify({ token, password }),
       });
-      setClientAuthenticated(true);
-      window.location.replace("/");
+      setClientAuthenticated(false);
+      onLoggedOut?.();
+      nav("/login?passwordReset=success", { replace: true });
     } catch (e) {
       setError((e as Error).message || t("resetExpired"));
     } finally {
@@ -46,14 +47,7 @@ export function ResetPassword() {
       <Card className="reset-card">
         <span className="eyebrow">YOUTH QUEST</span>
         <h1>{t("resetPassword")}</h1>
-        {done ? (
-          <>
-            <p>{t("resetComplete")}</p>
-            <Link className="btn btn-primary" to="/">
-              Return to dashboard
-            </Link>
-          </>
-        ) : !token ? (
+        {!token ? (
           <p className="error">{t("resetExpired")}</p>
         ) : (
           <form onSubmit={submit}>

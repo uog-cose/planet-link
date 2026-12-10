@@ -63,19 +63,19 @@ def public_dashboard(request):
             eligible_members=group.members.filter(id__in=profiles_in_programme(programme,include_inactive=True).values('id'))
             if not group.include_inactive_members:
                 eligible_members=eligible_members.filter(user__is_active=True)
-            eligible_count=eligible_members.count()
+            eligible_people=list(eligible_members.only('id', 'current_xp', 'programme_id'))
+            eligible_count=len(eligible_people)
             skills_count=ProfileSkill.objects.filter(profile_id__in=member_ids,completed=True).count() if member_ids else 0
             achievements_count=ProfileBadge.objects.filter(profile_id__in=member_ids).filter(models.Q(badge__programme=programme) | models.Q(badge__programme__isnull=True)).count() if member_ids else 0
             challenges_count=GameAttempt.objects.filter(profile_id__in=member_ids,status='completed',game__programme=programme).count() if member_ids else 0
             collective_xp=int(group.xp or 0)
-            eligible_people=list(eligible_members.only('id'))
-            scoring_xp=0
-            for person in eligible_people:
-                membership=GroupMembership.objects.filter(group=group,profile=person,status__in=['active','inactive'],left_at__isnull=True).order_by('-joined_at').first()
-                contributions=GroupXPContribution.objects.filter(group=group,transaction__target=person)
-                if membership: contributions=contributions.filter(created_at__gte=membership.joined_at)
-                scoring_xp += int(contributions.aggregate(total=Sum('amount'))['total'] or 0)
-            scoring_xp = max(0, scoring_xp + int(group.historical_xp or 0))
+            progress_by_profile=dict(ProgrammeMemberProgress.objects.filter(
+                programme=programme, profile_id__in=[person.id for person in eligible_people]
+            ).values_list('profile_id','current_xp'))
+            scoring_xp=max(0,sum(
+                int(progress_by_profile.get(person.id, person.current_xp if person.programme_id == programme.id else 0) or 0)
+                for person in eligible_people
+            ))
             average_xp=round(scoring_xp/eligible_count,2) if eligible_count else 0
             group_rows.append({'id':group.id,'name':group.name,'xp':collective_xp,'scoringXp':scoring_xp,'averageXpPerMember':average_xp,'eligibleMembers':eligible_count,'ranked':eligible_count>=minimum_group_size,'targetXp':int(programme.target_xp if programme else 1),'progress':round(min(100,max(0,(float(average_xp)/max(1,float(programme.target_xp if programme else 1)))*100)),1),'members':len(member_ids),'skills':skills_count,'achievements':achievements_count,'challenges':challenges_count})
         ranked_groups=sorted([x for x in group_rows if x['ranked']],key=lambda x:(-x['averageXpPerMember'],x['name'].lower()))
@@ -113,17 +113,16 @@ def public_dashboard(request):
                     eligible = group.members.filter(id__in=profiles_in_programme(programme,include_inactive=True).values('id'))
                     if not group.include_inactive_members:
                         eligible = eligible.filter(user__is_active=True)
-                    eligible_people = list(eligible.only('id'))
+                    eligible_people = list(eligible.only('id', 'current_xp', 'programme_id'))
                     eligible_count = len(eligible_people)
                     average_members = float(eligible_count)
-                    scoring_xp = int(group.historical_xp or 0)
-                    for person in eligible_people:
-                        membership = GroupMembership.objects.filter(group=group, profile=person, status__in=['active','inactive'], left_at__isnull=True).order_by('-joined_at').first()
-                        contributions = GroupXPContribution.objects.filter(group=group, transaction__target=person)
-                        if membership:
-                            contributions = contributions.filter(created_at__gte=membership.joined_at)
-                        scoring_xp += int(contributions.aggregate(total=Sum('amount'))['total'] or 0)
-                    scoring_xp = max(0, scoring_xp)
+                    progress_by_profile = dict(ProgrammeMemberProgress.objects.filter(
+                        programme=programme, profile_id__in=[person.id for person in eligible_people]
+                    ).values_list('profile_id', 'current_xp'))
+                    scoring_xp = max(0, sum(
+                        int(progress_by_profile.get(person.id, person.current_xp if person.programme_id == programme.id else 0) or 0)
+                        for person in eligible_people
+                    ))
                 else:
                     policy = group.scoring_policy_history.filter(effective_from__lte=start_at).order_by('-effective_from').first()
                     include_inactive = bool(policy.include_inactive_members) if policy else False
@@ -288,6 +287,14 @@ def public_points_request(request):
         return ok({'detail': 'This public points QR is invalid or no longer active.'}, 404)
     try:
         name = _clean_public_name(body.get('name'))
+        email = str(body.get('email', '')).strip().lower()
+        from django.core.validators import validate_email
+        if not email or len(email) > 254:
+            raise ValueError('Enter a valid email address.')
+        try:
+            validate_email(email)
+        except Exception:
+            raise ValueError('Enter a valid email address.')
         organisation = _clean_public_organisation(body.get('organisation'))
         comment = _clean_public_comment(body.get('comment'))
         rating_raw = body.get('rating')
@@ -308,10 +315,10 @@ def public_points_request(request):
         return ok({'detail': 'A recent submission from this connection is already waiting for review.'}, 429)
     PublicPointRequest.objects.create(
         target=qr.profile, programme=qr.profile.programme, name=name, organisation=organisation,
-        comment=comment, rating=rating, submitted_ip_hash=ip_hash,
+        comment=comment, email=email, rating=rating, submitted_ip_hash=ip_hash,
     )
     for worker_profile in Profile.objects.filter(role__in=['worker','admin'], programme=qr.profile.programme, user__is_active=True):
-        create_notification(profile=worker_profile, title='New public points feedback', body=f'{name} rated {qr.profile.gamertag} {rating}/5.', kind='approval', url='/worker/points')
+        create_notification(profile=worker_profile, title='New public points feedback', body=f'{name} ({email}) rated {qr.profile.gamertag} {rating}/5.', kind='approval', url='/worker/points')
     return ok({'accepted': True, 'message': 'Thanks. Your feedback has been sent to the youth worker for review.'}, 201)
 
 
