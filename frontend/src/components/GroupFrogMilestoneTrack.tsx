@@ -129,12 +129,12 @@ export function GroupFrogMilestoneTrack({
 
   return (
     <section className="yq-group-frog" aria-label={`${groupName} group quest map`}>
-      <div className="yq-group-frog-banner">
+      {/* <div className="yq-group-frog-banner">
         <span aria-hidden="true">🦊 🐸 🐼</span>
         <strong>{groupName} Team Quest</strong>
-      </div>
+      </div> */}
 
-      <div className="yq-group-frog-heading">
+      {/* <div className="yq-group-frog-heading">
         <div>
           <span className="yq-kid-eyebrow"><Target size={14} aria-hidden="true" /> GROUP QUEST MAP</span>
           <h3>Climb the trail together</h3>
@@ -142,13 +142,13 @@ export function GroupFrogMilestoneTrack({
         <span className="yq-group-frog-count">
           {stops.length ? `${unlockedCount}/${stops.length} unlocked` : "Not configured"}
         </span>
-      </div>
+      </div> */}
 
       {stops.length > 0 ? (
         <>
           <div className="yq-group-frog-stats" aria-label={`${formatXp(xp)} group XP, ${progressPercent}% of the configured milestone track`}>
-            <span><strong>{formatXp(xp)}</strong> group XP</span>
-            <span><strong>{progressPercent}%</strong> of milestone track</span>
+            {/* <span><strong>{formatXp(xp)}</strong> group XP</span> */}
+            {/* <span><strong>{progressPercent}%</strong> of milestone track</span> */}
           </div>
           <div className="yq-group-frog-viewport">
             <button

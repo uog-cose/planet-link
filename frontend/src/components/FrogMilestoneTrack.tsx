@@ -95,16 +95,16 @@ export function FrogMilestoneTrack({ currentXp, awards }: Props) {
     <article className="yq-kid-score-card yq-kid-score-you yq-frog-card">
       <div className="yq-kid-score-top">
         <span className="yq-frog-heading-icon" aria-hidden="true">🐸</span>
-        <span className="yq-kid-chip">Individual progress</span>
+        <span className="yq-kid-chip">Your progress</span>
       </div>
       <div className="yq-frog-score-row">
         <div>
           <strong className="yq-kid-big-number">{xp.toLocaleString()} <small>XP</small></strong>
-          <p className="yq-frog-subtitle">Every little win moves you forward!</p>
+          {/* <p className="yq-frog-subtitle">Every little win moves you forward!</p> */}
         </div>
-        <div className="yq-frog-progress-stat" aria-label={`${percent}% of milestone track completed`}>
+        {/* <div className="yq-frog-progress-stat" aria-label={`${percent}% of milestone track completed`}>
           <strong>{percent}%</strong><span>progress</span>
-        </div>
+        </div> */}
       </div>
       {stops.length ? (
         <div className="yq-frog-viewport">

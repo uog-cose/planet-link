@@ -4753,7 +4753,7 @@ textarea:focus-visible {
 .youth-dashboard-v3 .yq-kid-big-number {
   display: block;
   margin-top: 17px;
-  font-size: clamp(2.5rem, 5vw, 4rem);
+  font-size: clamp(2rem, 1vw, 3.45rem);
   font-weight: 900;
   letter-spacing: -.055em;
   line-height: 1;
@@ -4990,7 +4990,7 @@ textarea:focus-visible {
   place-items: center;
   flex: 0 0 auto;
   border-radius: 15px;
-  background: #f0eaff;
+  /* background: #f0eaff; */
   font-size: 1.5rem;
 }
 
@@ -5335,9 +5335,9 @@ textarea:focus-visible {
     border-radius: 21px;
   }
 
-  .youth-dashboard-v3 .yq-kid-big-number {
+  /* .youth-dashboard-v3 .yq-kid-big-number {
     font-size: clamp(2.65rem, 12vw, 3.4rem);
-  }
+  } */
 
   .youth-dashboard-v3 .yq-kid-section,
   .youth-dashboard-v3 .yq-kid-panel {
@@ -5464,7 +5464,7 @@ textarea:focus-visible {
 
 .youth-dashboard-v3 .yq-kid-big-number {
   margin-top: 11px;
-  font-size: clamp(2.25rem, 4vw, 3.25rem);
+  /* font-size: clamp(2.25rem, 4vw, 3.25rem); */
 }
 
 .youth-dashboard-v3 .yq-kid-score-card>p {
@@ -5710,7 +5710,7 @@ textarea:focus-visible {
 }
 
 .youth-dashboard-v3 .yq-kid-panel-icon {
-  background: color-mix(in srgb, var(--accent, #7446f5) 12%, var(--kid-paper));
+  /* background: color-mix(in srgb, var(--accent, #7446f5) 12%, var(--kid-paper)); */
   color: var(--accent, #7446f5);
 }
 
@@ -5848,7 +5848,8 @@ textarea:focus-visible {
 .youth-dashboard-v3 .yq-kid-score-team .yq-kid-score-icon,
 .youth-dashboard-v3 .yq-kid-panel-icon {
   color: var(--text, #222) !important;
-  background: var(--surface2, var(--border, #eee)) !important;
+  background: none !important;
+  /* background: var(--surface2, var(--border, #eee)) !important; */
 }
 
 .youth-dashboard-v3 .yq-kid-chip,
@@ -5859,7 +5860,7 @@ textarea:focus-visible {
 
 .youth-dashboard-v3 .yq-kid-big-number {
   margin-top: 9px;
-  font-size: clamp(2rem, 3.3vw, 2.7rem);
+  /* font-size: clamp(2rem, 3.3vw, 2.7rem); */
 }
 
 .youth-dashboard-v3 .yq-kid-score-card>p {
@@ -6027,7 +6028,7 @@ textarea:focus-visible {
   }
 
   .youth-dashboard-v3 .yq-kid-big-number {
-    font-size: clamp(1.75rem, 8vw, 2.25rem);
+    /* font-size: clamp(1.75rem, 8vw, 2.25rem); */
   }
 
   .youth-dashboard-v3 .yq-kid-score-icon {
@@ -6410,7 +6411,7 @@ textarea:focus-visible {
 
 .youth-dashboard-v3 .yq-kid-score-icon {
   width: 88px;
-  height: 88px;
+  height: 62px;
   border-radius: 0;
   background: transparent;
   color: var(--accent, #2e9b69);
@@ -6438,7 +6439,7 @@ textarea:focus-visible {
 
 .youth-dashboard-v3 .yq-kid-big-number {
   margin-top: 12px;
-  font-size: clamp(2.35rem, 4.3vw, 3.45rem);
+  /* font-size: clamp(2.35rem, 4.3vw, 3.45rem); */
   letter-spacing: -.045em;
 }
 

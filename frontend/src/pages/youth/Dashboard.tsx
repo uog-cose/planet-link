@@ -276,9 +276,8 @@ export function YouthDashboard() {
 
         <section className="yq-kid-hero">
           <div className="yq-kid-hero-copy">
-            <span className="yq-kid-kicker">
-              <Sparkles size={15} /> YOUR ADVENTURE STARTS HERE
-            </span>
+            {/* <span className="yq-kid-kicker">
+            </span> */}
             <h1>Hey, {firstName}!</h1>
             <p>Ready for your next little win?</p>
             <div className="yq-kid-hero-actions">
@@ -332,11 +331,10 @@ export function YouthDashboard() {
               />
             )}
             <span className="yq-kid-spark yq-kid-spark-one">
-              <Sparkles size={24} />
             </span>
-            <span className="yq-kid-spark yq-kid-spark-two">
+            {/* <span className="yq-kid-spark yq-kid-spark-two">
               <Star size={18} />
-            </span>
+            </span> */}
           </div>
         </section>
 
@@ -353,12 +351,12 @@ export function YouthDashboard() {
               <span className="yq-kid-chip">{team?.name || "Your team"}</span>
             </div>
             <strong className="yq-kid-big-number">
-              {teamAverageXp.toLocaleString(undefined, { maximumFractionDigits: 1 })} <small>average XP / player</small>
+              {teamAverageXp.toLocaleString(undefined, { maximumFractionDigits: 1 })}
             </strong>
-            <p className="yq-kid-team-total">
+            {/* <p className="yq-kid-team-total">
               {teamXp.toLocaleString()} total group XP · {team?.eligibleMembers ?? 0} eligible players
-            </p>
-            <div
+            </p> */}
+            {/* <div
               className="yq-kid-bar"
               role="progressbar"
               aria-label="Average XP per eligible team member progress"
@@ -368,19 +366,19 @@ export function YouthDashboard() {
               aria-valuetext={`${teamAverageXp.toLocaleString(undefined, { maximumFractionDigits: 1 })} average XP per eligible member, ${Math.round(teamProgress)}% complete`}
             >
               <span style={{ width: `${teamProgress}%` }} />
-            </div>
-            <div className="yq-kid-bar-labels">
+            </div> */}
+            {/* <div className="yq-kid-bar-labels">
               <span>Average XP goal per player</span>
               <span>{Math.round(teamProgress)}% complete</span>
-            </div>
-            <div className="yq-kid-next-prize">
+            </div> */}
+            {/* <div className="yq-kid-next-prize">
               <LockKeyhole size={15} />
               <span>
                 {team?.eligibleMembers
                   ? `Average ${Math.round(Number(team.averageXpPerMember || 0)).toLocaleString()} XP per eligible member · ${team.eligibleMembers} counted.`
                   : "Your group's competitive ranking appears when it meets the minimum team size."}
               </span>
-            </div>
+            </div> */}
 
             <GroupFrogMilestoneTrack
               groupName={String(team?.name || "Your team")}
@@ -399,7 +397,7 @@ export function YouthDashboard() {
                 <Gamepad2 size={24} />
               </span>
               <div>
-                <span className="yq-kid-eyebrow">READY WHEN YOU ARE</span>
+                {/* <span className="yq-kid-eyebrow">READY WHEN YOU ARE</span> */}
                 <h2>{next?.title || "Your next challenge"}</h2>
               </div>
             </div>
@@ -500,7 +498,7 @@ export function YouthDashboard() {
           ) : (
             <article className="yq-kid-panel yq-kid-event-empty">
               <CalendarCheck size={32} />
-              <span className="yq-kid-eyebrow">UPCOMING FUN</span>
+              {/* <span className="yq-kid-eyebrow">UPCOMING FUN</span> */}
               <h2>No events just yet</h2>
               <p>When something fun is planned, you’ll find it here.</p>
             </article>

@@ -274,9 +274,6 @@ export function YouthDashboard() {
 
         <section className="yq-kid-hero">
           <div className="yq-kid-hero-copy">
-            <span className="yq-kid-kicker">
-              <Sparkles size={15} /> YOUR ADVENTURE STARTS HERE
-            </span>
             <h1>Hey, {firstName}!</h1>
             <p>Ready for your next little win?</p>
             <div className="yq-kid-hero-actions">
@@ -330,10 +327,8 @@ export function YouthDashboard() {
               />
             )}
             <span className="yq-kid-spark yq-kid-spark-one">
-              <Sparkles size={24} />
             </span>
             <span className="yq-kid-spark yq-kid-spark-two">
-              <Star size={18} />
             </span>
           </div>
         </section>
@@ -358,7 +353,7 @@ export function YouthDashboard() {
                 ? `${team.name} is currently #${team.rank} by average XP per eligible member.`
                 : `${team?.name || "Your team"} is building its progress. Keep going together!`}
             </p>
-            <div
+            {/* <div
               className="yq-kid-bar"
               role="progressbar"
               aria-label="Your team's quest goal progress"
@@ -372,15 +367,15 @@ export function YouthDashboard() {
             <div className="yq-kid-bar-labels">
               <span>Average team goal</span>
               <span>{Math.round(teamProgress)}% complete</span>
-            </div>
-            <div className="yq-kid-next-prize">
+            </div> */}
+            {/* <div className="yq-kid-next-prize">
               <LockKeyhole size={15} />
               <span>
                 {team?.eligibleMembers
                   ? `Average ${Math.round(Number(team.averageXpPerMember || 0)).toLocaleString()} XP per eligible member · ${team.eligibleMembers} counted.`
                   : "Your group's competitive ranking appears when it meets the minimum team size."}
               </span>
-            </div>
+            </div> */}
 
             <GroupFrogMilestoneTrack
               groupName={String(team?.name || "Your team")}
@@ -397,7 +392,7 @@ export function YouthDashboard() {
                 <Gamepad2 size={24} />
               </span>
               <div>
-                <span className="yq-kid-eyebrow">READY WHEN YOU ARE</span>
+                {/* <span className="yq-kid-eyebrow">READY WHEN YOU ARE</span> */}
                 <h2>{next?.title || "Your next challenge"}</h2>
               </div>
             </div>
@@ -450,7 +445,7 @@ export function YouthDashboard() {
                 <Flame size={24} />
               </span>
               <div>
-                <span className="yq-kid-eyebrow">SHOWING UP IS A WIN</span>
+                {/* <span className="yq-kid-eyebrow">SHOWING UP IS A WIN</span> */}
                 <h2>Attendance check-in streak</h2>
               </div>
             </div>
@@ -607,7 +602,7 @@ export function YouthDashboard() {
           ) : (
             <article className="yq-kid-panel yq-kid-event-empty">
               <CalendarCheck size={32} />
-              <span className="yq-kid-eyebrow">UPCOMING FUN</span>
+              {/* <span className="yq-kid-eyebrow">UPCOMING FUN</span> */}
               <h2>No events just yet</h2>
               <p>When something fun is planned, you’ll find it here.</p>
             </article>

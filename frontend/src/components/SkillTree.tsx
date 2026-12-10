@@ -33,7 +33,7 @@ export function SkillTree({ skills }: { skills: Skill[] }) {
     <section className="yq-skill-tree" aria-labelledby="yq-skill-tree-title">
       <div className="yq-skill-tree-heading">
         <div>
-          <span className="yq-kid-eyebrow"><Sparkles size={14} /> YOUR SKILL QUESTS</span>
+          {/* <span className="yq-kid-eyebrow"><Sparkles size={14} /> YOUR SKILL QUESTS</span> */}
           <h2 id="yq-skill-tree-title">Skill tree</h2>
           <p>Every step you take grows a new skill. Your trail updates as your team adds milestones.</p>
         </div>
@@ -76,7 +76,7 @@ export function SkillTree({ skills }: { skills: Skill[] }) {
             <Card className="yq-skill-tree-detail">
               <div className="yq-skill-tree-detail-top">
                 <span className="yq-skill-tree-detail-art" aria-hidden="true">{selected.completed ? "🏆" : "✨"}</span>
-                <div><span className="yq-kid-eyebrow">SKILL PATH</span><h3>{selected.name}</h3></div>
+                {/* <div><span className="yq-kid-eyebrow">SKILL PATH</span><h3>{selected.name}</h3></div> */}
                 {selected.completed ? <Pill>Mastered</Pill> : <Pill>Level {selected.currentLevel || 1}</Pill>}
               </div>
               <p>{selected.description || "Keep practising to unlock the next step."}</p>

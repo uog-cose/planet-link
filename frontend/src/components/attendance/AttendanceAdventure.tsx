@@ -126,7 +126,7 @@ export function AttendanceAdventure({
     <article className="yq-kid-panel yq-attendance-adventure" aria-labelledby="attendance-adventure-title">
       <div className="yq-attendance-adventure-heading">
         <div>
-          <span className="yq-kid-eyebrow">SHOWING UP IS A WIN</span>
+          {/* <span className="yq-kid-eyebrow">SHOWING UP IS A WIN</span> */}
           <h2 id="attendance-adventure-title">My attendance adventure</h2>
           <p>{weekLabel} · Keep hopping through the week!</p>
         </div>
@@ -205,13 +205,13 @@ export function AttendanceAdventure({
 
       <div className="yq-attendance-message" role="status" aria-live="polite">
         {weekComplete ? (
-          <><Sparkles size={17} /> Amazing! You completed all your scheduled days this week!</>
+          <><Sparkles size={0} /> Amazing! You completed all your scheduled days this week!</>
         ) : days.some((day) => day.isToday && day.attended) ? (
           <><Check size={17} /> Today's visit is counted. Great hopping!</>
         ) : days.some((day) => day.isToday && day.isScheduled) ? (
           <><Clock3 size={17} /> Today is one of your attendance days. Your check-in will light up this lily pad.</>
         ) : (
-          <><Flame size={17} /> Your next scheduled day is waiting. Keep your adventure going!</>
+          <><p> Your next scheduled day is waiting.</p></>
         )}
       </div>
 
