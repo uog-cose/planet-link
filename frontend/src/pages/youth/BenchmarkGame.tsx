@@ -117,13 +117,13 @@ export function BenchmarkGame() {
     celebrateAward({
       title: r.finalAttempt
         ? `+${r.xp || 0} XP awarded`
-        : `${r.attemptXp || 0} XP earned this attempt`,
+        : "Attempt recorded — XP pending",
       body: r.finalAttempt
-        ? "Great work — your game result has been recorded."
-        : "This attempt has been recorded.",
+        ? "Great work — your selected game result has been recorded."
+        : `Your ${r.scoringPolicy === "best" ? "best" : "last"} result will determine XP after your final attempt.`,
       kind: "game-score",
-      performance: Number(r.performance || 0),
-      xp: Number(r.finalAttempt ? r.xp || 0 : r.attemptXp || 0),
+      performance: Number(r.selectedPerformance ?? r.performance ?? 0),
+      xp: Number(r.xp || 0),
     });
     setResult(r);
     setAttempt(null);
@@ -336,26 +336,24 @@ function Frame({
           <h2>
             {result.finalAttempt
               ? `+${result.xp || 0} XP awarded`
-              : `${result.attemptXp || 0} XP earned this attempt`}
+              : "XP pending until your final attempt"}
           </h2>
           <p>
-            {result.score} {result.scoreUnit}
+            {result.finalAttempt && result.selectedScore != null
+              ? `${result.selectedScore} ${result.selectedScoreUnit || result.scoreUnit}`
+              : `${result.score} ${result.scoreUnit}`}
             {game.kind === "drawing"
               ? " · " +
                 Math.round(Number(result.performance || 0)) +
                 "% accuracy"
               : ""}
-            {result.finalAttempt &&
-            result.scoringPolicy === "best" &&
-            result.selectedPerformance != null &&
-            Number(result.selectedPerformance) !== Number(result.performance)
-              ? ` · best attempt selected`
+            {result.finalAttempt && result.selectedScore != null
+              ? ` · ${result.scoringPolicy === "best" ? "best" : "last"} attempt selected`
               : ""}
           </p>
           {!result.finalAttempt && (
             <p className="muted">
-              This result is recorded immediately. You can continue while rounds
-              remain.
+              This result is recorded immediately. Your selected result will determine XP after the final round.
             </p>
           )}
           <Pill>

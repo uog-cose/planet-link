@@ -372,7 +372,14 @@ def _attendance_schedule_history(profile, programme):
     rows = AttendanceScheduleChange.objects.filter(programme=programme).filter(
         models.Q(scope_type='programme') | models.Q(profile=profile) | models.Q(group_id__in=group_ids)
     ).order_by('effective_from', 'id')
-    history = {'programme': [], 'person': [], 'groups': {group_id: [] for group_id in group_ids}}
+    progress = ProgrammeMemberProgress.objects.filter(profile=profile, programme=programme).first()
+    base_person_days = progress.attendance_days if progress and progress.attendance_days is not None else (
+        profile.attendance_days if profile.programme_id == programme.id else None
+    )
+    history = {
+        'programme': [], 'person': [], 'groups': {group_id: [] for group_id in group_ids},
+        'base_person_days': base_person_days,
+    }
     for row in rows:
         if row.scope_type == 'programme':
             history['programme'].append(row)
@@ -389,16 +396,14 @@ def _latest_schedule_change(rows, on_date):
     return None
 
 def _resolve_attendance_days(profile, programme, on_date, history, groups):
+    from datetime import date
     person_change = _latest_schedule_change(history['person'], on_date)
     if person_change is not None:
         person_days = _clean_attendance_days(person_change.days)
         if person_days is not None:
             return person_days
     else:
-        progress = ProgrammeMemberProgress.objects.filter(profile=profile, programme=programme).first()
-        person_days = progress.attendance_days if progress and progress.attendance_days is not None else (
-            profile.attendance_days if profile.programme_id == programme.id else None
-        )
+        person_days = history.get('base_person_days')
         if person_days is not None:
             return _clean_attendance_days(person_days) or []
 
@@ -408,7 +413,7 @@ def _resolve_attendance_days(profile, programme, on_date, history, groups):
         group = entry['group']
         is_member_on_date = False
         for membership in entry['memberships']:
-            joined_date = programme_local_date(programme, membership['joined_at']) if membership['joined_at'] else on_date
+            joined_date = programme_local_date(programme, membership['joined_at']) if membership['joined_at'] else date.min
             left_date = programme_local_date(programme, membership['left_at']) if membership['left_at'] else None
             if joined_date <= on_date and (left_date is None or on_date < left_date):
                 is_member_on_date = True
@@ -473,17 +478,20 @@ def scheduled_attendance_streak(profile, programme=None, moment=None):
         return 0
     today = programme_local_date(programme, moment or timezone.now())
     history, groups = _attendance_schedule_history(profile, programme)
-    attended = set(Attendance.objects.filter(
+    attendance_qs = Attendance.objects.filter(
         participant=profile, programme=programme, attendance_date__lte=today
-    ).values_list('attendance_date', flat=True))
+    )
+    earliest_attendance = attendance_qs.order_by('attendance_date').values_list('attendance_date', flat=True).first()
+    if earliest_attendance is None:
+        return 0
+    attended = set(attendance_qs.values_list('attendance_date', flat=True))
     # Today's scheduled opportunity is still open until the local day ends.
     # Do not break an otherwise-live streak merely because the member has not
     # checked in yet today; completed days remain the source of truth.
     today_days = _resolve_attendance_days(profile, programme, today, history, groups)
     cursor = today - timedelta(days=1) if today.weekday() in today_days and today not in attended else today
     streak = 0
-    # A safety cap avoids unbounded date iteration for old accounts.
-    for _ in range(3660):
+    while cursor >= earliest_attendance:
         assigned_days = _resolve_attendance_days(profile, programme, cursor, history, groups)
         if cursor.weekday() in assigned_days:
             if cursor not in attended:

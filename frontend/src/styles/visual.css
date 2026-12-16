@@ -6027,9 +6027,9 @@ textarea:focus-visible {
     border-radius: 14px;
   }
 
-  .youth-dashboard-v3 .yq-kid-big-number {
+  /* .youth-dashboard-v3 .yq-kid-big-number {
     /* font-size: clamp(1.75rem, 8vw, 2.25rem); */
-  }
+  } */
 
   .youth-dashboard-v3 .yq-kid-score-icon {
     width: 35px;
@@ -6053,7 +6053,7 @@ textarea:focus-visible {
   .youth-dashboard-v3 .yq-kid-panel {
     padding: 12px;
   }
-}
+/* } */
 
 /* Mobile-friendly scratch cards: larger target, less precision required, theme-aware. */
 .scratch-shell {

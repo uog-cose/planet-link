@@ -2,7 +2,7 @@ from datetime import timedelta
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, Sum
 from .common import *
-from core.game_engine import GAME_TYPES, DEFAULT_RANGES, ranges_are_valid
+from core.game_engine import GAME_TYPES, DEFAULT_RANGES, validate_game_scoring, validate_drawing_ranges
 from core.services import fresh_reward_inventory
 from core.models import GroupTierUnlock
 
@@ -642,6 +642,7 @@ def staff_rewards(request):
                             reward=locked_reward,
                             target_profile=member,
                             assigned_by=request.user,
+                            parent_assignment=assignment,
                             awards_remaining=fresh_reward_inventory(locked_reward),
                             active=True,
                         )
@@ -697,9 +698,12 @@ def staff_rewards(request):
         assignment.active=False; assignment.save(update_fields=['active'])
         deactivated=[assignment.id]
         if assignment.target_group_id:
-            member_ids=list(assignment.target_group.members.filter(role='youth',programme=active_programme_for(actor)).values_list('id',flat=True))
-            qs=RewardAssignment.objects.filter(reward=assignment.reward,active=True,target_profile_id__in=member_ids)
-            deactivated += list(qs.values_list('id',flat=True)); qs.update(active=False)
+            linked_qs=RewardAssignment.objects.filter(
+                reward=assignment.reward,active=True,parent_assignment=assignment,
+            )
+            child_ids=list(linked_qs.values_list('id',flat=True))
+            deactivated += child_ids
+            linked_qs.update(active=False)
         AuditLog.objects.create(actor=request.user,action='scratch_card_unassigned',target=str(assignment.reward_id),detail={'assignmentId':assignment.id,'deactivatedAssignmentIds':deactivated})
         active_programme_for(actor).save(update_fields=['updated_at'])
         return ok({'ok':True,'deactivatedCount':len(deactivated)})
@@ -864,16 +868,13 @@ def game_assignments(request):
         ranges=body.get('scoreRanges',[]) if kind in {'drawing',*GAME_TYPES.keys()} else []
         if not isinstance(ranges,list): return ok({'detail':'Score ranges must be a list'},400)
         clean_ranges=[]
-        for r in ranges[:10]:
-            try:
-                mn=max(0,min(100,int(r.get('min',0)))); mx=max(0,min(100,int(r.get('max',100)))); pts=max(0,min(5000,int(r.get('xp',0))))
-            except (AttributeError,TypeError,ValueError): continue
-            if mn<=mx: clean_ranges.append({'min':mn,'max':mx,'xp':pts})
         if kind == 'drawing':
-            if not clean_ranges: clean_ranges=DEFAULT_RANGES.copy()
-            ordered=sorted(clean_ranges,key=lambda x:x['min'],reverse=True)
-            if not ordered or ordered[0]['max']!=100 or ordered[-1]['min']!=0 or any(ordered[i]['min']!=ordered[i+1]['max']+1 for i in range(len(ordered)-1)):
-                return ok({'detail':'Drawing scoring ranges must cover 0–100% continuously without gaps or overlaps'},400)
+            if not ranges:
+                clean_ranges=DEFAULT_RANGES.copy()
+            else:
+                clean_ranges, ranges_error = validate_drawing_ranges(ranges)
+                if ranges_error:
+                    return ok({'detail':ranges_error},400)
         elif kind in GAME_TYPES:
             clean_ranges=[]
         try:
@@ -884,38 +885,38 @@ def game_assignments(request):
         try: retries=max(1,min(20,int(body.get('retries',3))))
         except (TypeError,ValueError): retries=3
         scoring_policy=str(body.get('scoringPolicy','best')).lower()
-        if scoring_policy not in {'best','last'}: scoring_policy='best'
+        if scoring_policy not in {'best','last'}:
+            return ok({'detail':'Scoring policy must be best or last'},400)
         game_config=body.get('gameConfig') if isinstance(body.get('gameConfig'),dict) else {}
         if kind in GAME_TYPES:
             scoring=game_config.get('scoring')
             if not isinstance(scoring,list) or not scoring:
                 return ok({'detail':'Add at least one game-specific scoring rule'},400)
-            for row in scoring[:20]:
-                if not isinstance(row,dict): return ok({'detail':'Invalid game scoring rule'},400)
-                try:
-                    pts=int(row.get('xp',-1))
-                    if pts<0 or pts>5000: raise ValueError
-                    key='maxMs' if kind=='reaction' else 'minWpm' if kind=='typing' else 'min'
-                    threshold=float(row.get(key))
-                    limits={'maxMs':(80,5000),'minWpm':(0,200),'min':(1,1000)}
-                    lo,hi=limits[key]
-                    if threshold<lo or threshold>hi: raise ValueError
-                except (TypeError,ValueError):
-                    return ok({'detail':f'Invalid {kind} scoring rule'},400)
+            normalized_scoring, scoring_error = validate_game_scoring(kind, scoring)
+            if scoring_error:
+                return ok({'detail':scoring_error},400)
+            game_config['scoring'] = normalized_scoring
         if kind in GAME_TYPES and not isinstance(body.get('scoreRanges'),list): clean_ranges=[]
         game=Challenge.objects.create(programme=programme,title=title,description=str(body.get('description','')).strip()[:300],kind=kind,xp_reward=xp_reward,start_at=start_at,end_at=end_at,shape=shape,score_ranges=clean_ranges,retries_per_player=retries,scoring_policy=scoring_policy,game_config=game_config,active=True)
         AuditLog.objects.create(actor=request.user,action='game_created',target=str(game.id),detail={'kind':kind,'xp':xp_reward,'shape':shape,'retries':retries})
     else:
         try: game=Challenge.objects.get(id=int(game_id),programme=programme)
         except (TypeError,ValueError,Challenge.DoesNotExist): return ok({'detail':'Game not found'},404)
+        original_kind=game.kind
+        if 'scoreRanges' in body and not isinstance(body['scoreRanges'],list):
+            return ok({'detail':'Score ranges must be a list'},400)
         if 'title' in body and body['title']: game.title=str(body['title']).strip()[:120]
         if 'description' in body: game.description=str(body['description']).strip()[:300]
         if 'kind' in body and str(body['kind']) in {'drawing','activity',*GAME_TYPES.keys()}: game.kind=str(body['kind'])
-        if 'gameConfig' in body and isinstance(body['gameConfig'],dict):
+        if 'gameConfig' in body:
+            if not isinstance(body['gameConfig'],dict):
+                return ok({'detail':'Game configuration must be an object'},400)
             next_config=body['gameConfig']
             if game.kind in GAME_TYPES:
-                scoring=next_config.get('scoring')
-                if not isinstance(scoring,list) or not scoring: return ok({'detail':'Add at least one game-specific scoring rule'},400)
+                normalized_scoring, scoring_error = validate_game_scoring(game.kind, next_config.get('scoring'))
+                if scoring_error:
+                    return ok({'detail':scoring_error},400)
+                next_config = {**next_config, 'scoring': normalized_scoring}
             game.game_config=next_config
         if 'xpReward' in body: game.xp_reward=max(0,min(5000,int(body['xpReward'])))
         if 'startAt' in body:
@@ -928,15 +929,34 @@ def game_assignments(request):
         if 'shape' in body and str(body['shape']) in {'circle','triangle','rectangle','pentagon','hexagon'}: game.shape=str(body['shape'])
         if 'scoreRanges' in body and isinstance(body['scoreRanges'],list):
             if game.kind == 'drawing':
-                try: normalized=sorted([{'min':max(0,min(100,int(r.get('min',0)))),'max':max(0,min(100,int(r.get('max',100)))),'xp':max(0,min(5000,int(r.get('xp',0))))} for r in body['scoreRanges']],key=lambda x:x['min'],reverse=True)
-                except (TypeError,ValueError,AttributeError): return ok({'detail':'Invalid drawing scoring ranges'},400)
-                if not normalized or normalized[0]['max']!=100 or normalized[-1]['min']!=0 or any(normalized[i]['min']!=normalized[i+1]['max']+1 for i in range(len(normalized)-1)): return ok({'detail':'Drawing scoring ranges must cover 0–100% continuously without gaps or overlaps'},400)
+                normalized, ranges_error = validate_drawing_ranges(body['scoreRanges'])
+                if ranges_error:
+                    return ok({'detail':ranges_error},400)
                 game.score_ranges=normalized
             elif game.kind in GAME_TYPES:
                 game.score_ranges=[]
         if 'retries' in body: game.retries_per_player=max(1,min(20,int(body['retries'])))
-        if 'scoringPolicy' in body and str(body['scoringPolicy']).lower() in {'best','last'}: game.scoring_policy=str(body['scoringPolicy']).lower()
+        if 'scoringPolicy' in body:
+            policy=str(body['scoringPolicy']).lower()
+            if policy not in {'best','last'}:
+                return ok({'detail':'Scoring policy must be best or last'},400)
+            game.scoring_policy=policy
         if 'active' in body: game.active=bool(body['active'])
+        if game.kind in GAME_TYPES and ('gameConfig' in body or game.kind != original_kind):
+            normalized_scoring, scoring_error = validate_game_scoring(
+                game.kind, (game.game_config or {}).get('scoring') if isinstance(game.game_config,dict) else None
+            )
+            if scoring_error:
+                return ok({'detail':scoring_error},400)
+            game.game_config = {**(game.game_config or {}), 'scoring': normalized_scoring}
+        if game.kind == 'drawing' and game.kind != original_kind and 'scoreRanges' not in body:
+            if not game.score_ranges:
+                game.score_ranges = DEFAULT_RANGES.copy()
+            else:
+                normalized, ranges_error = validate_drawing_ranges(game.score_ranges)
+                if ranges_error:
+                    return ok({'detail':ranges_error},400)
+                game.score_ranges = normalized
         game.save()
         AuditLog.objects.create(actor=request.user,action='game_updated',target=str(game.id),detail={'title':game.title})
         programme.save(update_fields=['updated_at'])
@@ -954,7 +974,7 @@ def game_assignments(request):
         for direct in direct_rows:
             profile=direct.target_profile
             if game.kind=='drawing':
-                played=DrawingSubmission.objects.filter(profile=profile,game=game,created_at__gte=direct.assigned_at).exists()
+                played=DrawingSubmission.objects.filter(profile=profile,game=game,assignment=direct).exists()
             elif game.kind in GAME_TYPES:
                 played=GameAttempt.objects.filter(profile=profile,game=game,assignment=direct,status='completed',started_at__gte=direct.assigned_at).exists()
             else:
@@ -970,7 +990,7 @@ def game_assignments(request):
             incomplete=[]
             for profile in members:
                 if game.kind=='drawing':
-                    played=DrawingSubmission.objects.filter(profile=profile,game=game,created_at__gte=existing_group.assigned_at).exists()
+                    played=DrawingSubmission.objects.filter(profile=profile,game=game,assignment=existing_group).exists()
                 elif game.kind in GAME_TYPES:
                     played=GameAttempt.objects.filter(profile=profile,game=game,assignment=existing_group,status='completed',started_at__gte=existing_group.assigned_at).exists()
                 else:
@@ -1007,7 +1027,7 @@ def game_assignments(request):
             # conflict and is deliberately not duplicated.
             if game.kind == 'drawing':
                 played = DrawingSubmission.objects.filter(
-                    profile=profile, game=game, created_at__gte=existing.assigned_at
+                    profile=profile, game=game, assignment=existing
                 ).exists()
             elif game.kind in GAME_TYPES:
                 played = GameAttempt.objects.filter(

@@ -1,6 +1,6 @@
 from .common import *
 from core.models import GroupTierUnlock
-from core.game_engine import GAME_TYPES, make_challenge, score_attempt, xp_for_performance, game_specific_xp
+from core.game_engine import GAME_TYPES, make_challenge, score_attempt, xp_for_performance, game_specific_xp, attempt_selection_metric
 from core.services import programme_local_date, attendance_streak_multiplier, scheduled_attendance_streak, effective_attendance_days, programme_progress_for, fresh_reward_inventory
 from django.http import FileResponse
 
@@ -141,7 +141,7 @@ def dashboard(request):
     ).filter(models.Q(game__end_at__isnull=True)|models.Q(game__end_at__gte=now)).select_related("game").order_by("game__start_at","game__due_at", "-target_profile_id", "-assigned_at")[:8]
     challenges=[]
     for a in assignments:
-        attempts=DrawingSubmission.objects.filter(profile=p,game=a.game,created_at__gte=a.assigned_at).count() if a.game.kind=='drawing' else (GameAttempt.objects.filter(profile=p,game=a.game,assignment=a,started_at__gte=a.assigned_at).count() if a.game.kind in GAME_TYPES else 0)
+        attempts=DrawingSubmission.objects.filter(profile=p,game=a.game,assignment=a).count() if a.game.kind=='drawing' else (GameAttempt.objects.filter(profile=p,game=a.game,assignment=a,started_at__gte=a.assigned_at).count() if a.game.kind in GAME_TYPES else 0)
         status='live' if not a.game.start_at or a.game.start_at<=now else 'upcoming'
         if a.game.end_at and a.game.end_at<now: status='expired'
         if a.game.kind in {'drawing',*GAME_TYPES.keys()} and attempts>=a.game.retries_per_player: status='completed'
@@ -269,7 +269,7 @@ def challenges(request):
         if g.id in seen or not g.active: continue
         seen.add(g.id)
         if g.kind=='drawing':
-            attempts=DrawingSubmission.objects.filter(profile=p,game=g,created_at__gte=a.assigned_at).count()
+            attempts=DrawingSubmission.objects.filter(profile=p,game=g,assignment=a).count()
         elif g.kind in GAME_TYPES:
             attempts=GameAttempt.objects.filter(profile=p,game=g,assignment=a,started_at__gte=a.assigned_at).count()
         else:
@@ -306,7 +306,11 @@ def game_start(request):
         assignment=GameAssignment.objects.select_for_update().select_related('game').get(pk=assignment.pk)
         active_attempt=GameAttempt.objects.filter(profile=p,game=game,assignment=assignment,status='started').order_by('-started_at').first()
         attempts_used=GameAttempt.objects.filter(profile=p,game=game,assignment=assignment,started_at__gte=assignment.assigned_at).count()
-        if active_attempt and active_attempt.started_at >= now-timedelta(minutes=30):
+        if GameAttempt.objects.filter(
+            profile=p,game=game,assignment=assignment,xp_awarded__gt=0,
+        ).exists():
+            return ok({'detail':'This game assignment has earlier XP awards. Ask staff to reassign it before playing more rounds.'},409)
+        if active_attempt:
             challenge=dict(active_attempt.challenge_data or {})
             remaining=max(0,int(game.retries_per_player or 1)-attempts_used)
             return ok({'attemptId':str(active_attempt.id),'gameId':game.id,'gameType':game.kind,'challenge':challenge,'attemptsUsed':attempts_used,'attemptsRemaining':remaining,'resumed':True},200)
@@ -333,10 +337,18 @@ def game_submit(request):
         # result but the response was lost, the client can safely retry the same
         # attempt and receive the original result instead of creating another XP award.
         if attempt.status=='completed':
-            xp=int(attempt.xp_awarded or 0)
-            consumed=GameAttempt.objects.filter(profile=p,game=attempt.game,assignment=attempt.assignment,started_at__gte=attempt.assignment.assigned_at).count()
+            attempts_qs=GameAttempt.objects.filter(profile=p,game=attempt.game,assignment=attempt.assignment,started_at__gte=attempt.assignment.assigned_at)
+            consumed=attempts_qs.count()
             remaining=max(0,int(attempt.game.retries_per_player or 1)-consumed)
-            return ok({'attemptId':str(attempt.id),'score':round(float(attempt.raw_score or 0),2),'scoreUnit':attempt.score_unit,'performance':round(float(attempt.performance or 0),2),'xp':xp,'attemptXp':xp,'attemptsRemaining':remaining,'finalAttempt':consumed>=int(attempt.game.retries_per_player or 1),'scoringPolicy':attempt.game.scoring_policy,'selectedPerformance':round(float(attempt.performance or 0),2),'message':f'{xp} XP awarded.' if xp else 'No XP awarded.','alreadyCompleted':True})
+            awarded=int(attempts_qs.aggregate(total=models.Sum('xp_awarded'))['total'] or 0)
+            final_attempt=consumed>=int(attempt.game.retries_per_player or 1)
+            completed=list(attempts_qs.filter(status='completed').order_by('started_at','id'))
+            if final_attempt and completed:
+                selected=max(completed,key=lambda item:(attempt_selection_metric(attempt.game.kind,float(item.raw_score or 0),float(item.performance or 0)),item.completed_at or item.started_at,str(item.id))) if attempt.game.scoring_policy != 'last' else completed[-1]
+            else:
+                selected=None
+            attempt_xp=game_specific_xp(attempt.game.kind,float(attempt.raw_score or 0),attempt.game.game_config,attempt.game.score_ranges,attempt.game.xp_reward)
+            return ok({'attemptId':str(attempt.id),'score':round(float(attempt.raw_score or 0),2),'scoreUnit':attempt.score_unit,'performance':round(float(attempt.performance or 0),2),'xp':awarded,'attemptXp':attempt_xp,'attemptsRemaining':remaining,'finalAttempt':final_attempt,'scoringPolicy':attempt.game.scoring_policy,'selectedPerformance':round(float(selected.performance or 0),2) if selected else None,'selectedScore':round(float(selected.raw_score or 0),2) if selected else None,'selectedScoreUnit':selected.score_unit if selected else None,'message':f'{awarded} XP awarded.' if awarded else 'No XP awarded yet.','alreadyCompleted':True})
         return ok({'detail':'This attempt is no longer available.'},409)
     now=timezone.now(); game=attempt.game
     assignment=attempt.assignment
@@ -363,6 +375,10 @@ def game_submit(request):
         assignment=GameAssignment.objects.select_for_update().select_related('game').get(pk=assignment.pk)
         attempt=GameAttempt.objects.select_for_update().get(pk=attempt.pk)
         if attempt.status!='started':return ok({'detail':'This attempt has already been completed.'},409)
+        if GameAttempt.objects.filter(
+            profile=p,game=game,assignment=assignment,xp_awarded__gt=0,
+        ).exclude(pk=attempt.pk).exists():
+            return ok({'detail':'This game assignment already contains XP awards from an earlier scoring version. Ask staff to reassign it before submitting another round.'},409)
         # Count completed rounds before committing this attempt. The assignment lock
         # prevents two concurrent submissions from both consuming the last round.
         consumed_attempts=GameAttempt.objects.filter(profile=p,game=game,assignment=assignment,started_at__gte=assignment.assigned_at).count()
@@ -374,17 +390,36 @@ def game_submit(request):
         final_attempt=attempts_remaining==0
         attempt.status='completed'; attempt.raw_score=float(raw_score); attempt.score_unit=unit; attempt.performance=round(float(performance),2); attempt.xp_awarded=0; attempt.completed_at=now; attempt.client_duration_ms=duration_int
         attempt.save(update_fields=['status','raw_score','score_unit','performance','xp_awarded','completed_at','client_duration_ms'])
-        final_attempt=attempts_remaining==0
-        xp=game_specific_xp(game.kind,float(raw_score),game.game_config,game.score_ranges,game.xp_reward)
-        selected_performance=float(performance)
-        selected_attempt=attempt
-        selected_attempt.xp_awarded=xp
-        selected_attempt.save(update_fields=['xp_awarded'])
-        if xp>0: award_xp(target=p,actor=request.user,amount=xp,source='benchmark-game',reason=f'Game: {game.title}',notify=False,programme=game.programme)
-        AuditLog.objects.create(actor=request.user,action='benchmark_game_completed',target=str(p.id),detail={'attemptId':str(attempt.id),'gameId':game.id,'rawScore':float(raw_score),'unit':unit,'performance':round(float(performance),2),'xp':xp,'finalAttempt':final_attempt,'scoringPolicy':game.scoring_policy,'selectedAttemptId':str(selected_attempt.id) if final_attempt else None})
-    message=(f'{xp} XP awarded.' if xp else 'No XP awarded.')
-    attempt_xp=game_specific_xp(game.kind,float(raw_score),game.game_config,game.score_ranges,game.xp_reward)
-    return ok({'attemptId':str(attempt.id),'score':round(float(raw_score),2),'scoreUnit':unit,'performance':round(float(performance),2),'xp':xp,'attemptXp':attempt_xp,'attemptsRemaining':attempts_remaining,'finalAttempt':final_attempt,'scoringPolicy':game.scoring_policy,'selectedPerformance':round(selected_performance,2),'message':message},201)
+        attempt_xp=game_specific_xp(game.kind,float(raw_score),game.game_config,game.score_ranges,game.xp_reward)
+        awarded_xp=0
+        selected_attempt=None
+        selected_performance=None
+        if final_attempt:
+            completed_attempts=list(GameAttempt.objects.select_for_update().filter(
+                profile=p,game=game,assignment=assignment,started_at__gte=assignment.assigned_at,status='completed'
+            ).order_by('started_at','id'))
+            if completed_attempts:
+                if game.scoring_policy == 'last':
+                    selected_attempt=completed_attempts[-1]
+                else:
+                    selected_attempt=max(completed_attempts,key=lambda item:(attempt_selection_metric(game.kind,float(item.raw_score or 0),float(item.performance or 0)), item.completed_at or item.started_at, str(item.id)))
+                awarded_xp=game_specific_xp(
+                    game.kind,float(selected_attempt.raw_score or 0),game.game_config,game.score_ranges,game.xp_reward
+                )
+                selected_attempt.xp_awarded=awarded_xp
+                selected_attempt.save(update_fields=['xp_awarded'])
+                if awarded_xp>0:
+                    award_xp(target=p,actor=request.user,amount=awarded_xp,source='benchmark-game',reason=f'Game: {game.title}',notify=False,programme=game.programme)
+                selected_performance=float(selected_attempt.performance or 0)
+        AuditLog.objects.create(actor=request.user,action='benchmark_game_completed',target=str(p.id),detail={
+            'attemptId':str(attempt.id),'gameId':game.id,'rawScore':float(raw_score),'unit':unit,
+            'performance':round(float(performance),2),'xp':awarded_xp,'attemptXp':attempt_xp,
+            'finalAttempt':final_attempt,'scoringPolicy':game.scoring_policy,
+            'selectedAttemptId':str(selected_attempt.id) if selected_attempt else None,
+            'selectedPerformance':selected_performance,
+        })
+    message=(f'{awarded_xp} XP awarded.' if awarded_xp else ('No XP awarded.' if final_attempt else 'Attempt recorded. XP is awarded after your final attempt.'))
+    return ok({'attemptId':str(attempt.id),'score':round(float(raw_score),2),'scoreUnit':unit,'performance':round(float(performance),2),'xp':awarded_xp,'attemptXp':attempt_xp,'attemptsRemaining':attempts_remaining,'finalAttempt':final_attempt,'scoringPolicy':game.scoring_policy,'selectedPerformance':round(selected_performance,2) if selected_performance is not None else None,'selectedScore':round(float(selected_attempt.raw_score or 0),2) if selected_attempt else None,'selectedScoreUnit':selected_attempt.score_unit if selected_attempt else None,'message':message},201)
 
 @require_http_methods(["GET","POST","PATCH","DELETE"])
 @auth_required
@@ -602,6 +637,13 @@ def rewards(request):
             assignment=RewardAssignment.objects.filter(
                 reward=r,active=True,target_group__members=p,target_group__programme=programme
             ).order_by('-assigned_at','-pk').first()
+        if assignment and assignment.parent_assignment_id:
+            parent_is_valid = RewardAssignment.objects.filter(
+                pk=assignment.parent_assignment_id, active=True,
+                target_group__members=p, target_group__programme=programme,
+            ).exists()
+            if not parent_is_valid:
+                assignment = None
 
         # A previous claim consumes only its own assignment, not future
         # assignments of the same reward. Each assignment owns its own stock.
@@ -644,6 +686,15 @@ def scratch_claim(request):
 
         if not assignment:
             return ok({'detail':'This scratch card is not assigned to you or your group'},403)
+        if assignment.parent_assignment_id:
+            parent_is_valid = RewardAssignment.objects.select_for_update().filter(
+                pk=assignment.parent_assignment_id, active=True,
+                target_group__members=p, target_group__programme=programme,
+            ).exists()
+            if not parent_is_valid:
+                assignment.active = False
+                assignment.save(update_fields=['active'])
+                return ok({'detail':'Your group scratch-card assignment is no longer active for you.'},403)
         if assignment.target_group_id and not ScratchClaim.objects.filter(reward_assignment=assignment, profile=p).exists():
             # Group awards are one entitlement per member. Materialize a personal
             # assignment so one member's scratch cannot consume another member's stock.
@@ -651,7 +702,8 @@ def scratch_claim(request):
                 reward=reward, target_profile=p, active=True,
                 defaults={
                     'assigned_by': assignment.assigned_by,
-                    'awards_remaining': assignment.awards_remaining if isinstance(assignment.awards_remaining, list) else fresh_reward_inventory(reward),
+                    'parent_assignment': assignment,
+                    'awards_remaining': fresh_reward_inventory(reward),
                 },
             )
             assignment = RewardAssignment.objects.select_for_update().get(pk=personal.pk)
@@ -719,6 +771,17 @@ def scratch_claim(request):
     message=f'{award_name} revealed.' if award_type != 'xp' else f'{award_name} revealed and {amount} XP was added automatically.'
     return ok({'claimId':claim.id,'award':award_name,'awardType':award_type,'amount':amount,'fulfillmentStatus':status,'message':message,'notificationId':notification.id if notification else None},201)
 
+def drawing_xp_for_accuracy(game, accuracy):
+    from core.game_engine import validate_drawing_ranges
+    ranges, error = validate_drawing_ranges(game.score_ranges)
+    if error:
+        return 0
+    for rule in ranges:
+        if rule['min'] <= int(accuracy) <= rule['max']:
+            return rule['xp']
+    return 0
+
+
 @require_http_methods(["POST"])
 @auth_required
 def drawing_submit(request):
@@ -733,25 +796,27 @@ def drawing_submit(request):
             game = existing.game
             if game is None:
                 return ok({'id':str(existing.id),'status':existing.status,'score':existing.score,'attemptsRemaining':0,'finalAttempt':True,'message':'Drawing already recorded.','alreadyCompleted':True})
-            active_assignment = GameAssignment.objects.filter(
-                game=game, active=True,
-            ).filter(models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=game.programme)).order_by(
-                '-target_profile_id', '-assigned_at', '-id'
-            ).first()
-            attempts_used = DrawingSubmission.objects.filter(
-                profile=p, game=game,
-                created_at__gte=active_assignment.assigned_at if active_assignment else existing.created_at,
-            ).count()
+            existing_assignment = existing.assignment if existing.assignment_id else None
+            attempts_qs = DrawingSubmission.objects.filter(
+                profile=p, game=game, assignment=existing_assignment
+            ) if existing_assignment else DrawingSubmission.objects.filter(
+                profile=p, game=game, created_at__gte=existing.created_at
+            )
+            attempts_used = attempts_qs.count()
             retries = int(game.retries_per_player or 1)
             remaining = max(0, retries - attempts_used)
+            awarded_total = int(attempts_qs.aggregate(total=models.Sum('xp_awarded'))['total'] or 0)
+            completed_existing = list(attempts_qs.order_by('created_at','id'))
+            selected_existing = (max(completed_existing, key=lambda item:(int(item.accuracy or 0), item.created_at, str(item.id)))
+                                 if completed_existing and game.scoring_policy != 'last' else (completed_existing[-1] if completed_existing else None)) if remaining == 0 else None
             return ok({
-                'id':str(existing.id), 'status':existing.status, 'score':existing.score,
-                'accuracy':int(existing.feedback.split('%',1)[0].split()[-1]) if '%' in existing.feedback else existing.score,
-                'attemptXp':existing.score, 'xp':existing.score, 'awardedXp':existing.score,
-                'selectedScore':existing.score, 'attemptsUsed':attempts_used,
-                'attemptsRemaining':remaining, 'finalAttempt':remaining == 0,
-                'scoringPolicy':game.scoring_policy if game else 'last',
-                'message':f'{existing.score} XP awarded.' if existing.score else 'Drawing recorded. No XP awarded.',
+                'id':str(existing.id), 'status':existing.status, 'score':existing.accuracy,
+                'accuracy':existing.accuracy, 'attemptXp':drawing_xp_for_accuracy(game, existing.accuracy),
+                'xp':awarded_total, 'awardedXp':awarded_total,
+                'selectedScore':selected_existing.accuracy if selected_existing else None,
+                'attemptsUsed':attempts_used, 'attemptsRemaining':remaining,
+                'finalAttempt':remaining == 0, 'scoringPolicy':game.scoring_policy,
+                'message':f'{awarded_total} XP awarded.' if awarded_total else 'No XP awarded yet.',
                 'alreadyCompleted':True,
             })
     strokes=body.get("strokes")
@@ -782,8 +847,12 @@ def drawing_submit(request):
         models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
     ).filter(models.Q(game__start_at__isnull=True)|models.Q(game__start_at__lte=now)).filter(models.Q(game__end_at__isnull=True)|models.Q(game__end_at__gte=now)).select_related('game').order_by('-target_profile_id','-assigned_at','-id').first()
     if not assignment:return ok({'detail':'The selected drawing game has not been assigned to you or your group, or is outside its active time.'},403)
-    attempts=DrawingSubmission.objects.filter(profile=p,game=assignment.game,created_at__gte=assignment.assigned_at).count()
+    attempts=DrawingSubmission.objects.filter(profile=p,game=assignment.game,assignment=assignment).count()
     if attempts>=assignment.game.retries_per_player:return ok({'detail':f'No retries remaining. You used {attempts} of {assignment.game.retries_per_player} attempts.'},400)
+    if DrawingSubmission.objects.filter(
+        profile=p,game=assignment.game,assignment=assignment,xp_awarded__gt=0,
+    ).exists():
+        return ok({'detail':'This drawing assignment already contains XP awards from an earlier scoring version. Ask staff to reassign it before drawing again.'},409)
 
     # Normalize the user's strokes into a 0..1 coordinate space while preserving shape.
     minx=min(x for x,_ in flat); maxx=max(x for x,_ in flat); miny=min(y for _,y in flat); maxy=max(y for _,y in flat)
@@ -851,28 +920,50 @@ def drawing_submit(request):
             geometry=geometry*0.88+aspect_score*0.12
     accuracy=round(max(0,min(100,geometry*100)))
     if len(points)==1 and len(points[0])<25: accuracy=min(accuracy,35)
-    amount=0
-    for r in sorted((assignment.game.score_ranges if isinstance(assignment.game.score_ranges,list) else []),key=lambda x:int(x.get('min',0)),reverse=True):
-        try:
-            if int(r.get('min',0))<=accuracy<=int(r.get('max',100)): amount=max(0,int(r.get('xp',0))); break
-        except (TypeError,ValueError,AttributeError): pass
+    amount=drawing_xp_for_accuracy(assignment.game, accuracy)
     if body.get('preview') is True:
         return ok({'preview':True,'accuracy':accuracy,'xp':amount,'message':f'Estimated match: {accuracy}%'})
     # Store only bounded drawing coordinates; never an image, data URL, filename or path.
     safe_strokes=[[[round(x,2),round(y,2)] for x,y in stroke] for stroke in points]
-    selected_score=amount
-    awarded=amount
+    selected_score=None
+    awarded=0
     with transaction.atomic():
         locked_assignment=GameAssignment.objects.select_for_update().select_related('game').get(pk=assignment.pk)
-        locked_attempts=DrawingSubmission.objects.filter(profile=p,game=locked_assignment.game,created_at__gte=locked_assignment.assigned_at).count()
-        if locked_attempts >= int(locked_assignment.game.retries_per_player or 1):
-            return ok({'detail':f'No retries remaining. You used {locked_attempts} of {locked_assignment.game.retries_per_player} attempts.','attemptsUsed':locked_attempts,'attemptsRemaining':0},400)
-        submission=DrawingSubmission.objects.create(profile=p,game=locked_assignment.game,client_request_id=client_request_id,title=f"{locked_assignment.game.shape.title()} drawing",stroke_data=safe_strokes,score=amount,status='approved',feedback=f'Accuracy {accuracy}% — attempt recorded.')
-        if awarded>0:
-            award_xp(target=p,actor=request.user,amount=awarded,source='drawing-game',reason=f'Drawing: {locked_assignment.game.shape.title()} drawing',programme=locked_assignment.game.programme)
-        AuditLog.objects.create(actor=request.user,action='drawing_attempt_completed',target=str(p.id),detail={'submissionId':str(submission.id),'amount':amount,'accuracy':accuracy,'gameId':locked_assignment.game_id,'attemptsUsed':locked_attempts+1,'attemptsRemaining':max(0,int(locked_assignment.game.retries_per_player or 1)-(locked_attempts+1)),'finalAttempt':(locked_attempts+1)>=int(locked_assignment.game.retries_per_player or 1),'scoringPolicy':locked_assignment.game.scoring_policy,'selectedScore':selected_score,'awardedXp':awarded})
-    message=f'{awarded} XP awarded.' if awarded else 'Drawing recorded. No XP awarded.'
-    return ok({"id":str(submission.id),"status":submission.status,"score":amount,"accuracy":accuracy,"attemptXp":amount,"xp":awarded,"awardedXp":awarded,"selectedScore":selected_score,"attemptsUsed":locked_attempts+1,"attemptsRemaining":max(0,int(locked_assignment.game.retries_per_player or 1)-(locked_attempts+1)),"finalAttempt":(locked_attempts+1)>=int(locked_assignment.game.retries_per_player or 1),"scoringPolicy":locked_assignment.game.scoring_policy,"message":message},201)
+        locked_attempts_qs=DrawingSubmission.objects.select_for_update().filter(
+            profile=p,game=locked_assignment.game,assignment=locked_assignment
+        )
+        locked_attempts=locked_attempts_qs.count()
+        retries=max(1,int(locked_assignment.game.retries_per_player or 1))
+        if locked_attempts >= retries:
+            return ok({'detail':f'No retries remaining. You used {locked_attempts} of {retries} attempts.','attemptsUsed':locked_attempts,'attemptsRemaining':0},400)
+        submission=DrawingSubmission.objects.create(
+            profile=p,game=locked_assignment.game,assignment=locked_assignment,
+            client_request_id=client_request_id,title=f"{locked_assignment.game.shape.title()} drawing",
+            stroke_data=safe_strokes,score=accuracy,accuracy=accuracy,xp_awarded=0,
+            status='approved',feedback=f'Accuracy {accuracy}% — attempt recorded.'
+        )
+        attempts_used=locked_attempts+1
+        final_attempt=attempts_used>=retries
+        if final_attempt:
+            completed=list(locked_attempts_qs.exclude(pk=submission.pk).order_by('created_at','id'))+[submission]
+            if locked_assignment.game.scoring_policy == 'last':
+                selected_submission=completed[-1]
+            else:
+                selected_submission=max(completed,key=lambda item:(int(item.accuracy or 0),item.created_at,str(item.id)))
+            awarded=drawing_xp_for_accuracy(locked_assignment.game,selected_submission.accuracy)
+            selected_submission.xp_awarded=awarded
+            selected_submission.save(update_fields=['xp_awarded'])
+            selected_score=selected_submission.accuracy
+            if awarded>0:
+                award_xp(target=p,actor=request.user,amount=awarded,source='drawing-game',reason=f'Drawing: {locked_assignment.game.shape.title()} drawing',programme=locked_assignment.game.programme)
+        AuditLog.objects.create(actor=request.user,action='drawing_attempt_completed',target=str(p.id),detail={
+            'submissionId':str(submission.id),'attemptXp':amount,'accuracy':accuracy,'gameId':locked_assignment.game_id,
+            'assignmentId':locked_assignment.id,'attemptsUsed':attempts_used,'attemptsRemaining':max(0,retries-attempts_used),
+            'finalAttempt':final_attempt,'scoringPolicy':locked_assignment.game.scoring_policy,
+            'selectedScore':selected_score,'awardedXp':awarded,
+        })
+    message=f'{awarded} XP awarded.' if awarded else ('Drawing recorded. XP is awarded after your final attempt.' if not final_attempt else 'Drawing recorded. No XP awarded.')
+    return ok({"id":str(submission.id),"status":submission.status,"score":accuracy,"accuracy":accuracy,"attemptXp":amount,"xp":awarded,"awardedXp":awarded,"selectedScore":selected_score,"attemptsUsed":attempts_used,"attemptsRemaining":max(0,retries-attempts_used),"finalAttempt":final_attempt,"scoringPolicy":locked_assignment.game.scoring_policy,"message":message},201)
 
 @require_http_methods(["GET"])
 @auth_required
