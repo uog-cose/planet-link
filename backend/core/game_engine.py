@@ -64,6 +64,71 @@ def ranges_are_valid(ranges: Any) -> bool:
     )
 
 
+
+
+def validate_game_scoring(game_type: str, rules: Any) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """Validate and normalize benchmark scoring rules before persistence.
+
+    Thresholds are unique and bounded; rule count is deliberately capped so
+    scoring remains deterministic and inexpensive at submission time.
+    """
+    if game_type not in GAME_TYPES:
+        return None, "Unsupported game type for scoring rules"
+    if not isinstance(rules, list) or not 1 <= len(rules) <= 20:
+        return None, "Provide between 1 and 20 scoring rules"
+    threshold_key = "maxMs" if game_type == "reaction" else "minWpm" if game_type == "typing" else "min"
+    limits = {"maxMs": (80.0, 5000.0), "minWpm": (0.0, 200.0), "min": (1.0, 1000.0)}
+    clean = []
+    seen = set()
+    for row in rules:
+        if not isinstance(row, dict):
+            return None, "Invalid game scoring rule"
+        raw_threshold = row.get(threshold_key)
+        raw_xp = row.get("xp")
+        if isinstance(raw_threshold, bool) or isinstance(raw_xp, bool):
+            return None, f"Invalid {game_type} scoring rule"
+        try:
+            threshold = float(raw_threshold)
+            xp_number = float(raw_xp)
+            xp = int(xp_number)
+        except (TypeError, ValueError, OverflowError):
+            return None, f"Invalid {game_type} scoring rule"
+        low, high = limits[threshold_key]
+        if (not math.isfinite(threshold) or not low <= threshold <= high
+                or not math.isfinite(xp_number) or not xp_number.is_integer()
+                or (threshold_key == 'min' and not threshold.is_integer())
+                or xp < 0 or xp > 5000):
+            return None, f"Invalid {game_type} scoring rule"
+        if threshold in seen:
+            return None, f"Duplicate {threshold_key} scoring threshold"
+        seen.add(threshold)
+        clean.append({threshold_key: threshold, "xp": xp})
+    clean.sort(key=lambda item: item[threshold_key], reverse=(threshold_key != "maxMs"))
+    return clean, None
+
+
+def validate_drawing_ranges(ranges: Any) -> tuple[list[dict[str, int]] | None, str | None]:
+    if not isinstance(ranges, list) or not 1 <= len(ranges) <= 10:
+        return None, "Provide between 1 and 10 drawing scoring ranges"
+    clean = []
+    for row in ranges:
+        if not isinstance(row, dict):
+            return None, "Invalid drawing scoring range"
+        try:
+            if any(isinstance(row.get(key), bool) for key in ('min','max','xp')):
+                return None, "Invalid drawing scoring range"
+            raw_min, raw_max, raw_xp = float(row['min']), float(row['max']), float(row['xp'])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None, "Invalid drawing scoring range"
+        if (not all(math.isfinite(v) and v.is_integer() for v in (raw_min, raw_max, raw_xp))
+                or not 0 <= raw_min <= raw_max <= 100 or not 0 <= raw_xp <= 5000):
+            return None, "Invalid drawing scoring range"
+        clean.append({'min': int(raw_min), 'max': int(raw_max), 'xp': int(raw_xp)})
+    if not ranges_are_valid(clean):
+        return None, "Drawing scoring ranges must cover 0–100% continuously without gaps or overlaps"
+    return sorted(clean, key=lambda row: row['min'], reverse=True), None
+
+
 def xp_for_performance(performance: float, ranges: Any, default_xp: int) -> int:
     value = int(round(clamp(performance, 0, 100)))
     clean = ranges if ranges_are_valid(ranges) else DEFAULT_RANGES
@@ -92,16 +157,29 @@ def default_game_scoring(game_type: str, game_config: dict[str, Any] | None = No
         return [{"minWpm": 80, "xp": 100}, {"minWpm": 65, "xp": 80}, {"minWpm": 50, "xp": 60}, {"minWpm": 35, "xp": 40}, {"minWpm": 20, "xp": 20}]
     return DEFAULT_RANGES.copy()
 
+def attempt_selection_metric(game_type: str, raw_score: float, performance: float) -> float:
+    """Metric used to choose the winning attempt for a benchmark game.
+
+    Typing XP thresholds are expressed in WPM, so best-attempt selection must
+    compare WPM rather than the accuracy-adjusted display performance. Other
+    benchmark games use normalized performance (higher is better).
+    """
+    if game_type == "typing":
+        return float(raw_score or 0)
+    return float(performance or 0)
+
+
 def game_specific_xp(game_type: str, raw_score: float, game_config: dict[str, Any] | None, fallback_ranges: Any, default_xp: int) -> int:
     cfg = game_config if isinstance(game_config, dict) else {}
-    scoring = cfg.get("scoring")
-    rows = scoring if isinstance(scoring, list) and scoring else default_game_scoring(game_type, cfg)
-    try:
-        clean = [dict(r) for r in rows if isinstance(r, dict) and int(r.get("xp", -1)) >= 0]
-    except (TypeError, ValueError):
-        clean = []
-    if not clean:
-        return xp_for_performance(0, fallback_ranges, default_xp)
+    if "scoring" in cfg:
+        scoring = cfg.get("scoring")
+        clean, error = validate_game_scoring(game_type, scoring)
+        # Fail closed for persisted malformed custom rules. Never silently drop
+        # bad rows or substitute a different scoring schedule at award time.
+        if error:
+            return 0
+    else:
+        clean = default_game_scoring(game_type, cfg)
     if game_type == "reaction":
         for row in sorted(clean, key=lambda x: float(x.get("maxMs", 999999))):
             if raw_score <= float(row.get("maxMs", 999999)):
@@ -159,29 +237,20 @@ def score_attempt(game_type: str, challenge: dict[str, Any], result: dict[str, A
         cell_count = max(1, grid_size * grid_size)
         if len(answer) > len(expected) or len(set(int(a) for a in answer)) != len(answer) or any(int(a) not in range(cell_count) for a in answer):
             raise ValueError("Invalid sequence result")
-        correct = 0
-        for a, b in zip(answer, expected):
-            if int(a) != int(b):
-                break
-            correct += 1
-        if correct != len(expected):
-            # Sequence games award the last fully completed level, not partial credit.
-            return float(correct), "level", normalise_linear(correct, 0, max(1, len(expected)))
-        return float(len(expected)), "level", 100.0
+        correct = sum(1 for answer_tile, expected_tile in zip(answer, expected)
+                      if int(answer_tile) == int(expected_tile))
+        return float(correct), "level", normalise_linear(correct, 0, max(1, len(expected)))
 
     if game_type == "number_memory":
         expected = str(challenge.get("number", ""))
         answer = re.sub(r"\D", "", str(result.get("number", "")))
         if not expected or len(answer) > 20:
             raise ValueError("Invalid number result")
-        correct_prefix = 0
-        for a, b in zip(answer, expected):
-            if a != b:
-                break
-            correct_prefix += 1
-        if answer == expected:
-            return float(len(expected)), "digits", normalise_linear(len(expected), 4, 12)
-        return float(correct_prefix), "digits", normalise_linear(correct_prefix, 4, 12)
+        # Compare digit positions independently instead of stopping at the
+        # first typo, so later correctly recalled digits retain their credit.
+        correct_digits = sum(1 for index, digit in enumerate(answer[:len(expected)])
+                             if digit == expected[index])
+        return float(correct_digits), "digits", normalise_linear(correct_digits, 4, 12)
 
     if game_type == "visual_memory":
         targets = {int(x) for x in challenge.get("targets", [])}
@@ -199,8 +268,9 @@ def score_attempt(game_type: str, challenge: dict[str, Any], result: dict[str, A
         mistakes = len(selected - targets)
         if correct + mistakes > size * size:
             raise ValueError("Invalid visual memory result")
-        performance = clamp((correct - mistakes * 0.75) / max(1, len(targets)) * 100, 0, 100)
-        return float(correct), "squares", performance
+        net_correct = max(0, correct - mistakes)
+        performance = normalise_linear(net_correct, 0, max(1, len(targets)))
+        return float(net_correct), "squares", performance
 
     if game_type == "typing":
         text = str(challenge.get("text", ""))

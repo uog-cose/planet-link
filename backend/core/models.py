@@ -290,6 +290,7 @@ class RewardAssignment(models.Model):
     # Each recipient gets an independent copy of the configured award stock.
     # Null preserves compatibility with assignments created before this field.
     awards_remaining=models.JSONField(null=True,blank=True,default=None)
+    parent_assignment=models.ForeignKey('self',on_delete=models.SET_NULL,null=True,blank=True,related_name='recipient_assignments')
     active=models.BooleanField(default=True)
 
     class Meta:
@@ -495,9 +496,12 @@ class DrawingSubmission(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="drawing_submissions")
     game = models.ForeignKey(Challenge, on_delete=models.PROTECT, null=True, blank=True, related_name='drawing_submissions')
+    assignment = models.ForeignKey('GameAssignment', on_delete=models.SET_NULL, null=True, blank=True, related_name='drawing_submissions')
     title = models.CharField(max_length=120)
     stroke_data = models.JSONField(default=list)
     score = models.PositiveIntegerField(default=0)
+    accuracy = models.PositiveSmallIntegerField(default=0)
+    xp_awarded = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="submitted")
     feedback = models.CharField(max_length=300, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

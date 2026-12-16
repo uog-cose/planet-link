@@ -196,11 +196,14 @@ class V46DataIntegrityTests(TestCase):
     def test_reassignment_creates_new_lifecycle(self):
         self.login(); game=Challenge.objects.create(programme=self.programme,kind='drawing',title='Triangle',description='Draw',shape='triangle',retries_per_player=1,score_ranges=[{'min':0,'max':100,'xp':10}])
         old=GameAssignment.objects.create(game=game,assigned_by=self.worker_u,target_profile=self.player)
-        DrawingSubmission.objects.create(profile=self.player,game=game,title='Triangle drawing',stroke_data=[[[1,1],[2,2]]],score=10,status='approved')
+        DrawingSubmission.objects.create(
+            profile=self.player, game=game, assignment=old, title='Triangle drawing',
+            stroke_data=[[[1,1],[2,2]]], score=10, accuracy=10, xp_awarded=10, status='approved',
+        )
         r=self.client.post('/api/staff/games/',data=json.dumps({'action':'reassign_assignment','assignmentId':old.id,'profileId':self.player.id}),content_type='application/json')
         self.assertEqual(r.status_code,200); old.refresh_from_db(); new=GameAssignment.objects.get(id=r.json()['id'])
         self.assertFalse(old.active); self.assertTrue(new.active); self.assertGreater(new.assigned_at,old.assigned_at)
-        self.assertEqual(DrawingSubmission.objects.filter(profile=self.player,game=game,created_at__gte=new.assigned_at).count(),0)
+        self.assertEqual(DrawingSubmission.objects.filter(profile=self.player,game=game,assignment=new).count(),0)
     def test_non_player_cannot_become_group_member(self):
         self.login(); group=Group.objects.create(name='G',programme=self.programme)
         r=self.client.post('/api/staff/groups/members/',data=json.dumps({'groupId':group.id,'memberIds':[self.worker.id]}),content_type='application/json')
@@ -968,7 +971,7 @@ class BenchmarkGameIntegrityTests(TestCase):
     def login(self,name):
         r=self.client.post('/api/auth/login/',data=json.dumps({'username':name,'password':'YouthQuest123!'}),content_type='application/json'); self.assertEqual(r.status_code,200)
     def test_reaction_game_scores_on_server_and_awards_configured_xp(self):
-        game=Challenge.objects.create(programme=self.programme,kind='reaction',title='Reaction',description='React',xp_reward=100,score_ranges=[{'min':80,'max':100,'xp':90},{'min':0,'max':79,'xp':10}],retries_per_player=2,game_config={})
+        game=Challenge.objects.create(programme=self.programme,kind='reaction',title='Reaction',description='React',xp_reward=100,score_ranges=[{'min':80,'max':100,'xp':90},{'min':0,'max':79,'xp':10}],retries_per_player=1,game_config={})
         GameAssignment.objects.create(game=game,assigned_by=self.wu,target_profile=self.player)
         self.login('game-player')
         start=self.client.post('/api/games/start/',data=json.dumps({'gameId':game.id,'assignmentId':game.assignments.first().id}),content_type='application/json')
@@ -1147,6 +1150,7 @@ class V61GameScoringAndNotificationTests(TestCase):
         typing={'scoring':[{'minWpm':80,'xp':100},{'minWpm':50,'xp':60},{'minWpm':20,'xp':20}]}
         self.assertEqual(game_specific_xp('typing',80,typing,[],100),100)
         self.assertEqual(game_specific_xp('typing',55,typing,[],100),60)
+        self.assertEqual(game_specific_xp('reaction',200,{'scoring':[{'maxMs':200,'xp':100},{'maxMs':200,'xp':50}]},[],100),0)
     def test_group_award_updates_all_members(self):
         other_user=User.objects.create_user('v61-player2',password='YouthQuest123!')
         other=Profile.objects.create(user=other_user,role='youth',gamertag='Player2',programme=self.programme)
@@ -2027,3 +2031,358 @@ class ReliabilityReleaseOneTests(TestCase):
             'gamertag': 'Too Long', 'role': 'youth',
         }), content_type='application/json')
         self.assertEqual(response.status_code, 400)
+
+
+class AttendanceAndScoringReleaseRegressionTests(TestCase):
+    def setUp(self):
+        self.programme = Programme.objects.create(
+            name='Release checks', location='London',
+            attendance_config={'default_days': [0, 2, 4]},
+        )
+        self.worker_user = User.objects.create_user('release-worker', password='YouthQuest123!')
+        self.worker = Profile.objects.create(user=self.worker_user, role='worker', gamertag='Coach', programme=self.programme)
+        self.player_user = User.objects.create_user('release-player', password='YouthQuest123!')
+        self.player = Profile.objects.create(user=self.player_user, role='youth', gamertag='Player', programme=self.programme)
+        self.client = Client(enforce_csrf_checks=False)
+
+    def login(self, username='release-player'):
+        response = self.client.post('/api/auth/login/', data=json.dumps({
+            'username': username, 'password': 'YouthQuest123!',
+        }), content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+
+    def test_attendance_streak_handles_legacy_group_membership_without_joined_at(self):
+        from core.services import scheduled_attendance_streak
+        from datetime import date, datetime, time
+        from django.utils.timezone import make_aware
+        group = Group.objects.create(name='Legacy group', programme=self.programme, attendance_days=[0, 2, 4])
+        group.members.add(self.player)
+        # Simulate a legacy M2M-only membership with no history row.
+        GroupMembership.objects.filter(group=group, profile=self.player).delete()
+        friday = date(2026, 12, 11)
+        for day in (date(2026, 12, 7), date(2026, 12, 9), friday):
+            session = AttendanceSession.objects.create(
+                programme=self.programme, created_by=self.worker_user,
+                token=f'attendance-{day.isoformat()}',
+                expires_at=make_aware(datetime.combine(day, time(23, 59))),
+            )
+            Attendance.objects.create(
+                session=session, participant=self.player, programme=self.programme,
+                attendance_date=day,
+            )
+        moment = make_aware(datetime.combine(date(2026, 12, 12), time(12, 0)))
+        self.assertEqual(scheduled_attendance_streak(self.player, self.programme, moment), 3)
+
+    def _start_reaction(self, game, assignment):
+        start = self.client.post('/api/games/start/', data=json.dumps({
+            'gameId': game.id, 'assignmentId': assignment.id,
+        }), content_type='application/json')
+        self.assertEqual(start.status_code, 201, start.content)
+        return start.json()['attemptId']
+
+    def test_started_attempt_resumes_even_after_thirty_minutes_and_on_last_slot(self):
+        from datetime import timedelta
+        game = Challenge.objects.create(
+            programme=self.programme, kind='reaction', title='Resume reaction',
+            description='One round', retries_per_player=1,
+            game_config={'scoring': [{'maxMs': 5000, 'xp': 10}]},
+        )
+        assignment = GameAssignment.objects.create(
+            game=game, assigned_by=self.worker_user, target_profile=self.player,
+        )
+        self.login()
+        first = self.client.post('/api/games/start/', data=json.dumps({
+            'gameId': game.id, 'assignmentId': assignment.id,
+        }), content_type='application/json')
+        self.assertEqual(first.status_code, 201, first.content)
+        attempt_id = first.json()['attemptId']
+        GameAttempt.objects.filter(pk=attempt_id).update(
+            started_at=timezone.now() - timedelta(hours=2),
+        )
+        resumed = self.client.post('/api/games/start/', data=json.dumps({
+            'gameId': game.id, 'assignmentId': assignment.id,
+        }), content_type='application/json')
+        self.assertEqual(resumed.status_code, 200, resumed.content)
+        self.assertTrue(resumed.json()['resumed'])
+        self.assertEqual(resumed.json()['attemptId'], attempt_id)
+        self.assertEqual(GameAttempt.objects.filter(assignment=assignment).count(), 1)
+
+    def _submit_reaction(self, attempt_id, milliseconds):
+        import time
+        time.sleep(0.06)
+        return self.client.post('/api/games/submit/', data=json.dumps({
+            'attemptId': attempt_id,
+            'result': {'milliseconds': milliseconds},
+            'durationMs': 50,
+        }), content_type='application/json')
+
+    def test_best_of_three_reaction_game_awards_only_best_attempt_once(self):
+        game = Challenge.objects.create(
+            programme=self.programme, kind='reaction', title='Reaction challenge',
+            description='Three rounds', retries_per_player=3, scoring_policy='best',
+            game_config={'scoring': [
+                {'maxMs': 250, 'xp': 100},
+                {'maxMs': 350, 'xp': 70},
+                {'maxMs': 5000, 'xp': 10},
+            ]},
+        )
+        assignment = GameAssignment.objects.create(game=game, assigned_by=self.worker_user, target_profile=self.player)
+        self.login()
+        attempt_ids = []
+        for score in (400, 200, 300):
+            attempt_id = self._start_reaction(game, assignment)
+            attempt_ids.append(attempt_id)
+            result = self._submit_reaction(attempt_id, score)
+            self.assertEqual(result.status_code, 201, result.content)
+            if score != 300:
+                self.assertEqual(result.json()['xp'], 0)
+        final = result.json()
+        self.assertTrue(final['finalAttempt'])
+        self.assertEqual(final['xp'], 100)
+        self.assertEqual(final['selectedPerformance'], GameAttempt.objects.get(pk=attempt_ids[1]).performance)
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.current_xp, 100)
+        self.assertEqual(GameAttempt.objects.get(pk=attempt_ids[1]).xp_awarded, 100)
+        self.assertEqual(GameAttempt.objects.get(pk=attempt_ids[0]).xp_awarded, 0)
+        self.assertEqual(GameAttempt.objects.get(pk=attempt_ids[2]).xp_awarded, 0)
+        replay = self.client.post('/api/games/submit/', data=json.dumps({
+            'attemptId': attempt_ids[2], 'result': {'milliseconds': 300}, 'durationMs': 50,
+        }), content_type='application/json')
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json()['xp'], 100)
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.current_xp, 100)
+        self.assertEqual(XPTransaction.objects.filter(target=self.player, source='benchmark-game').count(), 1)
+
+    def test_legacy_paid_benchmark_assignment_requires_reassignment_before_more_rounds(self):
+        game = Challenge.objects.create(
+            programme=self.programme, kind='reaction', title='Legacy reaction',
+            description='Previously paid round', retries_per_player=3,
+            game_config={'scoring':[{'maxMs':250,'xp':100}]},
+        )
+        assignment = GameAssignment.objects.create(game=game, assigned_by=self.worker_user, target_profile=self.player)
+        GameAttempt.objects.create(
+            assignment=assignment, profile=self.player, game=game,
+            challenge_data={'gameType':'reaction'}, status='completed',
+            raw_score=300, score_unit='ms', performance=83, xp_awarded=25,
+            completed_at=timezone.now(),
+        )
+        self.login()
+        response = self.client.post('/api/games/start/', data=json.dumps({
+            'gameId':game.id, 'assignmentId':assignment.id,
+        }), content_type='application/json')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(GameAttempt.objects.filter(assignment=assignment).count(), 1)
+
+    def _drawing_payload(self, game, assignment, client_id, good):
+        import math
+        if good:
+            stroke = [[
+                [500 + 150 * math.cos(2 * math.pi * i / 40),
+                 400 + 150 * math.sin(2 * math.pi * i / 40)]
+                for i in range(40)
+            ]]
+        else:
+            stroke = [[[100, 100], [900, 100], [100, 700], [900, 700],
+                       [100, 100], [900, 100], [100, 700], [900, 700]]]
+        return {
+            'gameId': game.id, 'assignmentId': assignment.id,
+            'clientRequestId': client_id, 'strokes': stroke, 'preview': False,
+        }
+
+    def _run_drawing_policy(self, policy):
+        game = Challenge.objects.create(
+            programme=self.programme, kind='drawing', title=f'{policy} drawing',
+            description='Two rounds', shape='circle', retries_per_player=2,
+            scoring_policy=policy,
+            score_ranges=[{'min': 50, 'max': 100, 'xp': 100}, {'min': 0, 'max': 49, 'xp': 5}],
+        )
+        assignment = GameAssignment.objects.create(game=game, assigned_by=self.worker_user, target_profile=self.player)
+        self.login()
+        first = self.client.post('/api/drawings/submit/', data=json.dumps(
+            self._drawing_payload(game, assignment, f'{policy}-first', True)
+        ), content_type='application/json')
+        self.assertEqual(first.status_code, 201, first.content)
+        self.assertEqual(first.json()['xp'], 0)
+        second = self.client.post('/api/drawings/submit/', data=json.dumps(
+            self._drawing_payload(game, assignment, f'{policy}-second', False)
+        ), content_type='application/json')
+        self.assertEqual(second.status_code, 201, second.content)
+        self.assertTrue(second.json()['finalAttempt'])
+        self.assertGreater(first.json()['accuracy'], second.json()['accuracy'])
+        return game, assignment, first.json(), second.json()
+
+    def test_legacy_paid_drawing_assignment_requires_reassignment_before_more_attempts(self):
+        game = Challenge.objects.create(
+            programme=self.programme, kind='drawing', title='Legacy drawing',
+            description='Previously paid drawing', retries_per_player=3,
+            score_ranges=[{'min':0,'max':100,'xp':10}],
+        )
+        assignment = GameAssignment.objects.create(game=game, assigned_by=self.worker_user, target_profile=self.player)
+        DrawingSubmission.objects.create(
+            profile=self.player, game=game, assignment=assignment, title='Old drawing',
+            stroke_data=[], score=60, accuracy=60, xp_awarded=10, status='approved',
+        )
+        self.login()
+        response = self.client.post('/api/drawings/submit/', data=json.dumps(
+            self._drawing_payload(game, assignment, 'legacy-draw', True)
+        ), content_type='application/json')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(DrawingSubmission.objects.filter(assignment=assignment).count(), 1)
+
+    def test_drawing_best_policy_uses_highest_accuracy_and_awards_once(self):
+        game, assignment, first, second = self._run_drawing_policy('best')
+        self.assertEqual(second['awardedXp'], 100)
+        self.assertEqual(DrawingSubmission.objects.get(client_request_id='best-first').xp_awarded, 100)
+        self.assertEqual(DrawingSubmission.objects.get(client_request_id='best-second').xp_awarded, 0)
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.current_xp, 100)
+
+    def test_drawing_last_policy_uses_final_accuracy(self):
+        game, assignment, first, second = self._run_drawing_policy('last')
+        self.assertEqual(second['awardedXp'], 5)
+        self.assertEqual(DrawingSubmission.objects.get(client_request_id='last-first').xp_awarded, 0)
+        self.assertEqual(DrawingSubmission.objects.get(client_request_id='last-second').xp_awarded, 5)
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.current_xp, 5)
+
+    def test_game_scoring_validation_rejects_invalid_create_and_edit(self):
+        self.login('release-worker')
+        invalid = {
+            'title': 'Invalid game', 'kind': 'reaction',
+            'gameConfig': {'scoring': [{'maxMs': 200, 'xp': 50}, {'maxMs': 200, 'xp': 40}]},
+        }
+        create = self.client.post('/api/staff/games/', data=json.dumps(invalid), content_type='application/json')
+        self.assertEqual(create.status_code, 400)
+        valid = {
+            'title': 'Valid game', 'kind': 'reaction',
+            'gameConfig': {'scoring': [{'maxMs': 200, 'xp': 50}, {'maxMs': 500, 'xp': 10}]},
+        }
+        created = self.client.post('/api/staff/games/', data=json.dumps(valid), content_type='application/json')
+        self.assertEqual(created.status_code, 201, created.content)
+        game_id = created.json()['id']
+        edited = self.client.post('/api/staff/games/', data=json.dumps({
+            'gameId': game_id,
+            'gameConfig': {'scoring': [{'maxMs': 200, 'xp': 50}] * 21},
+        }), content_type='application/json')
+        self.assertEqual(edited.status_code, 400)
+        self.assertEqual(Challenge.objects.get(pk=game_id).game_config['scoring'], valid['gameConfig']['scoring'])
+
+        invalid_drawing = self.client.post('/api/staff/games/', data=json.dumps({
+            'title':'Invalid drawing', 'kind':'drawing',
+            'scoreRanges':[{'min':50,'max':100,'xp':100},{'min':0,'max':40,'xp':5}],
+        }), content_type='application/json')
+        self.assertEqual(invalid_drawing.status_code, 400)
+        drawing = self.client.post('/api/staff/games/', data=json.dumps({
+            'title':'Valid drawing', 'kind':'drawing',
+            'scoreRanges':[{'min':50,'max':100,'xp':100},{'min':0,'max':49,'xp':5}],
+        }), content_type='application/json')
+        self.assertEqual(drawing.status_code, 201, drawing.content)
+        drawing_id = drawing.json()['id']
+        invalid_edit = self.client.post('/api/staff/games/', data=json.dumps({
+            'gameId':drawing_id,
+            'scoreRanges':[{'min':50,'max':100,'xp':100},{'min':0,'max':50,'xp':5}],
+        }), content_type='application/json')
+        self.assertEqual(invalid_edit.status_code, 400)
+        self.assertEqual(
+            Challenge.objects.get(pk=drawing_id).score_ranges,
+            [{'min':50,'max':100,'xp':100},{'min':0,'max':49,'xp':5}],
+        )
+
+    def test_scratch_group_unassign_revokes_derived_entitlements_after_member_leaves(self):
+        self.login('release-worker')
+        second_user = User.objects.create_user('release-second', password='YouthQuest123!')
+        second = Profile.objects.create(user=second_user, role='youth', gamertag='Second', programme=self.programme)
+        group = Group.objects.create(name='Scratch group', programme=self.programme)
+        group.members.add(self.player, second)
+        reward = Reward.objects.create(
+            programme=self.programme, name='Group card', description='Prize',
+            awards=[{'name':'Prize','type':'physical','quantity':2,'remaining':2}],
+        )
+        assigned = self.client.post('/api/staff/rewards/', data=json.dumps({
+            'action':'assign','rewardId':reward.id,'targetType':'group','targetId':group.id,
+        }), content_type='application/json')
+        self.assertEqual(assigned.status_code, 201, assigned.content)
+        parent = RewardAssignment.objects.get(reward=reward, target_group=group, active=True)
+        children = list(RewardAssignment.objects.filter(parent_assignment=parent, active=True))
+        self.assertEqual(len(children), 2)
+        # An unrelated direct assignment for a current group member must not be
+        # inferred to be a child of the group assignment during unassignment.
+        unrelated_personal = RewardAssignment.objects.create(
+            reward=reward, target_profile=self.player, assigned_by=self.worker_user,
+            awards_remaining=[{'name':'Personal prize','type':'physical','quantity':1,'remaining':1}],
+            active=True,
+        )
+        group.members.remove(second)
+        self.client.logout()
+        self.client.post('/api/auth/login/', data=json.dumps({
+            'username':'release-second','password':'YouthQuest123!',
+        }), content_type='application/json')
+        reward_list = self.client.get('/api/rewards/')
+        self.assertEqual(reward_list.status_code, 200)
+        self.assertNotIn(reward.id, [item['id'] for item in reward_list.json()['items']])
+        denied_claim = self.client.post('/api/scratch/claim/', data=json.dumps({
+            'rewardId':reward.id,
+        }), content_type='application/json')
+        self.assertEqual(denied_claim.status_code, 403)
+        self.client.logout()
+        self.login('release-worker')
+        revoked = self.client.post('/api/staff/rewards/', data=json.dumps({
+            'action':'unassign','assignmentId':parent.id,
+        }), content_type='application/json')
+        self.assertEqual(revoked.status_code, 200, revoked.content)
+        self.assertFalse(RewardAssignment.objects.filter(pk=parent.pk, active=True).exists())
+        self.assertFalse(RewardAssignment.objects.filter(parent_assignment=parent, active=True).exists())
+        unrelated_personal.refresh_from_db()
+        self.assertTrue(unrelated_personal.active)
+
+class V66PerPositionGameScoringTests(TestCase):
+    def test_sequence_counts_correct_positions_after_a_wrong_tile(self):
+        from core.game_engine import score_attempt
+        challenge = {'sequence': [1, 2, 3, 4, 5], 'gridSize': 4}
+        raw_score, unit, performance = score_attempt(
+            'sequence', challenge, {'sequence': [1, 2, 8, 4, 5]}
+        )
+        self.assertEqual((raw_score, unit), (4.0, 'level'))
+        self.assertEqual(performance, 80.0)
+
+    def test_number_memory_counts_correct_digits_after_a_wrong_digit(self):
+        from core.game_engine import score_attempt
+        raw_score, unit, performance = score_attempt(
+            'number_memory', {'number': '123456'}, {'number': '128456'}
+        )
+        self.assertEqual((raw_score, unit), (5.0, 'digits'))
+        self.assertAlmostEqual(performance, 12.5)
+
+    def test_visual_memory_penalizes_wrong_tiles_in_performance(self):
+        from core.game_engine import score_attempt
+        raw_score, unit, performance = score_attempt(
+            'visual_memory', {'targets': [1, 2, 3], 'gridSize': 4},
+            {'selected': [1, 2, 4]},
+        )
+        self.assertEqual((raw_score, unit), (1.0, 'squares'))
+        self.assertAlmostEqual(performance, 33.3333333333)
+
+    def test_typing_best_attempt_selection_uses_wpm_threshold_metric(self):
+        from core.game_engine import attempt_selection_metric
+        # Higher display performance cannot override the WPM-based XP policy.
+        first_metric = attempt_selection_metric('typing', 72.0, 78.0)
+        second_metric = attempt_selection_metric('typing', 65.0, 84.0)
+        self.assertGreater(first_metric, second_metric)
+        self.assertEqual(attempt_selection_metric('reaction', 250.0, 90.0), 90.0)
+
+    def test_typing_counts_later_correct_character_positions(self):
+        from core.game_engine import score_attempt
+        raw_score, unit, performance = score_attempt(
+            'typing', {'text': 'abcde'}, {'text': 'abXde', 'durationMs': 60000}
+        )
+        self.assertEqual((raw_score, unit), (0.8, 'WPM'))
+        self.assertEqual(performance, 0.0)
+
+    def test_reaction_scoring_remains_a_single_timing_measurement(self):
+        from core.game_engine import score_attempt
+        raw_score, unit, performance = score_attempt(
+            'reaction', {}, {'milliseconds': 400}
+        )
+        self.assertEqual((raw_score, unit), (400.0, 'ms'))
+        self.assertAlmostEqual(performance, 50.0)

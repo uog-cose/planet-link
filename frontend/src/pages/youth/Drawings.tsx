@@ -232,10 +232,14 @@ export function Drawings({ liveTick = 0 }: { liveTick?: number }) {
       setResult(r);
       setStage("result");
       celebrateAward({
-        title: `+${r.awardedXp || r.xp || 0} XP earned`,
-        body: "Your drawing has been scored and saved. Another round is available while attempts remain.",
+        title: r.finalAttempt
+          ? `+${r.awardedXp || r.xp || 0} XP awarded`
+          : "Drawing recorded — XP pending",
+        body: r.finalAttempt
+          ? "Your selected drawing result has been saved."
+          : `Your ${r.scoringPolicy === "best" ? "best" : "last"} drawing will determine XP after your final attempt.`,
         kind: "game-score",
-        performance: Number(r.accuracy || 0),
+        performance: Number(r.selectedScore ?? r.accuracy ?? 0),
         xp: Number(r.awardedXp || r.xp || 0),
       });
       load();
@@ -332,9 +336,9 @@ export function Drawings({ liveTick = 0 }: { liveTick?: number }) {
             <h2>
               {result.finalAttempt
                 ? `+${result.awardedXp || 0} XP awarded`
-                : `${result.attemptXp || 0} XP on this attempt`}
+                : "XP pending until your final attempt"}
             </h2>
-            <p>{result.accuracy}% shape match</p>
+            <p>{(result.finalAttempt ? result.selectedScore ?? result.accuracy : result.accuracy)}% shape match</p>
             {!result.finalAttempt && (
               <p className="muted">
                 This attempt is recorded. Your{" "}
