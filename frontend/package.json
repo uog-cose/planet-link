@@ -12,6 +12,8 @@
     "check:i18n": "node ../scripts/check-i18n.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "5.2.10",
+    "@fontsource-variable/figtree": "5.2.10",
     "@vitejs/plugin-react": "5.0.2",
     "dayjs": "1.11.18",
     "lucide-react": "0.544.0",

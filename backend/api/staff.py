@@ -811,9 +811,9 @@ def game_assignments(request):
         profile = profiles_in_programme(programme).filter(id=body.get('profileId')).first() if body.get('profileId') else None
         if bool(group)==bool(profile):
             return ok({'detail':'Choose one group or one young person'},400)
-        if group and GameAssignment.objects.filter(game=assignment.game,active=True,target_group=group).exists():
+        if group and GameAssignment.objects.filter(game=assignment.game,active=True,target_group=group).exclude(id=assignment.id).exists():
             return ok({'detail':'This game is already assigned to that group'},409)
-        if profile and GameAssignment.objects.filter(game=assignment.game,active=True,target_profile=profile).exists():
+        if profile and GameAssignment.objects.filter(game=assignment.game,active=True,target_profile=profile).exclude(id=assignment.id).exists():
             return ok({'detail':'This game is already assigned to that young person'},409)
         if not assignment.game.active:
             assignment.game.active=True

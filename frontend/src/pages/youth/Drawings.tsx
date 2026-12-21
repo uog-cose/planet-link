@@ -5,6 +5,7 @@ import { useLiveDashboard } from "../../hooks/useLiveDashboard";
 import { flushOfflineQueue, queueWrite } from "../../offlineQueue";
 import { Button, Card, Pill } from "../../components/ui";
 import { EmptyCard } from "../../components/EmptyCard";
+import { GameAttemptBreakdown } from "../../components/GameAttemptBreakdown";
 import {
   Pencil,
   Send,
@@ -231,16 +232,19 @@ export function Drawings({ liveTick = 0 }: { liveTick?: number }) {
       );
       setResult(r);
       setStage("result");
+      const attemptXp = Number(r.attemptXp || 0);
+      const bestXp = Number(r.bestXp ?? attemptXp);
       celebrateAward({
         title: r.finalAttempt
           ? `+${r.awardedXp || r.xp || 0} XP awarded`
-          : "Drawing recorded — XP pending",
+          : "Drawing recorded",
         body: r.finalAttempt
           ? "Your selected drawing result has been saved."
-          : `Your ${r.scoringPolicy === "best" ? "best" : "last"} drawing will determine XP after your final attempt.`,
+          : `You scored ${attemptXp} XP this attempt. Best so far: ${bestXp} XP.`,
         kind: "game-score",
+        pending: !r.finalAttempt,
         performance: Number(r.selectedScore ?? r.accuracy ?? 0),
-        xp: Number(r.awardedXp || r.xp || 0),
+        xp: r.finalAttempt ? Number(r.awardedXp || r.xp || 0) : attemptXp,
       });
       load();
     } catch (e) {
@@ -336,16 +340,21 @@ export function Drawings({ liveTick = 0 }: { liveTick?: number }) {
             <h2>
               {result.finalAttempt
                 ? `+${result.awardedXp || 0} XP awarded`
-                : "XP pending until your final attempt"}
+                : `${Number(result.attemptXp || 0)} XP scored this attempt`}
             </h2>
             <p>{(result.finalAttempt ? result.selectedScore ?? result.accuracy : result.accuracy)}% shape match</p>
             {!result.finalAttempt && (
               <p className="muted">
-                This attempt is recorded. Your{" "}
+                This attempt scored {Number(result.attemptXp || 0)} XP.
+                {result.bestXp != null
+                  ? ` Best so far: ${Number(result.bestXp)} XP.`
+                  : ""}{" "}
+                Your{" "}
                 {result.scoringPolicy === "best" ? "best" : "last"} attempt will
                 determine the final XP when all retries are used.
               </p>
             )}
+            <GameAttemptBreakdown attempts={result.attempts} percent />
             <Pill>
               {Number(result.attemptsRemaining || 0) > 0
                 ? `${result.attemptsRemaining} rounds left`

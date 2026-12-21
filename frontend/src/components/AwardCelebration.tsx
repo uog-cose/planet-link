@@ -19,6 +19,7 @@ export type AwardDetail = {
     | "approval-rejected"
     | "help";
   performance?: number;
+  pending?: boolean;
   url?: string;
 };
 const HIGH_PHRASES = ["Amazing!", "Legendary!", "Awesome!", "Unreal!"];
@@ -260,8 +261,9 @@ export function AwardCelebration() {
         <h2>{award.title || "You earned a reward"}</h2>
         {award.xp != null && (
           <strong className="award-xp">
-            {Number(award.xp) > 0 ? "+" : ""}
-            {Number(award.xp).toLocaleString()} XP
+            {award.pending
+              ? `${Number(award.xp).toLocaleString()} XP pending`
+              : `${Number(award.xp) > 0 ? "+" : ""}${Number(award.xp).toLocaleString()} XP`}
           </strong>
         )}
         {award.prize && <p>{award.prize}</p>}

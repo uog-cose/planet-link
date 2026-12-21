@@ -25,7 +25,13 @@ class Command(BaseCommand):
    s,_=Skill.objects.get_or_create(name=n,programme=prog,defaults={'description':d,'xp_reward':r});ProfileSkill.objects.get_or_create(profile=Profile.objects.get(user__username='alex'),skill=s,defaults={'progress':70})
   capture_challenge,_ = Challenge.objects.get_or_create(title='Capture the Moment',programme=prog,defaults={'kind':'drawing','description':'Take part in today’s activity and earn XP.','xp_reward':120,'due_at':timezone.now()+timedelta(days=2)})
   Challenge.objects.get_or_create(title='Team Boost',programme=prog,defaults={'description':'Complete a group task together.','xp_reward':180,'due_at':timezone.now()+timedelta(days=5)})
-  GameAssignment.objects.get_or_create(game=capture_challenge,target_profile=Profile.objects.get(user__username='alex'),defaults={'assigned_by':User.objects.get(username='worker')})
+  GameAssignment.objects.filter(
+   game=capture_challenge,
+   target_profile=Profile.objects.get(user__username='alex'),
+   active=True,
+  ).get_or_create(
+   defaults={'assigned_by':User.objects.get(username='worker')}
+  )
   for reward_name,description,cost,awards in [
    ('Mystery Box','A surprise scratch-card reward.',300,[{'name':'10 XP','xp':10,'quantity':10,'remaining':10,'available':True},{'name':'25 XP','xp':25,'quantity':5,'remaining':5,'available':True},{'name':'50 XP','xp':50,'quantity':2,'remaining':2,'available':True}]),
    ('Studio Pass','Unlock a creative activity reward.',500,[{'name':'25 XP','xp':25,'quantity':8,'remaining':8,'available':True},{'name':'75 XP','xp':75,'quantity':3,'remaining':3,'available':True}])
@@ -74,6 +80,12 @@ class Command(BaseCommand):
   # A six-step sequence-memory game is assigned to the demo young person by default.
   sequence,_=Challenge.objects.get_or_create(title='Sequence Memory — 6 steps',programme=prog,defaults={'kind':'sequence','description':'Watch the six-step sequence, then repeat it in the correct order.','xp_reward':100,'start_at':timezone.now()-timedelta(minutes=1),'end_at':timezone.now()+timedelta(days=365),'shape':'circle','score_ranges':[{'min':6,'xp':100},{'min':4,'xp':60},{'min':2,'xp':30},{'min':1,'xp':10}],'game_config':{'difficulty':6,'scoring':[{'min':6,'xp':100},{'min':4,'xp':60},{'min':2,'xp':30},{'min':1,'xp':10}]}})
   sequence.kind='sequence'; sequence.game_config={**(sequence.game_config or {}),'difficulty':6,'scoring':[{'min':6,'xp':100},{'min':4,'xp':60},{'min':2,'xp':30},{'min':1,'xp':10}]}; sequence.save(update_fields=['kind','game_config'])
-  GameAssignment.objects.get_or_create(game=sequence,target_profile=alex_profile,defaults={'assigned_by':worker_user})
+  GameAssignment.objects.filter(
+   game=sequence,
+   target_profile=alex_profile,
+   active=True,
+  ).get_or_create(
+   defaults={'assigned_by':worker_user}
+  )
   Notification.objects.get_or_create(profile=Profile.objects.get(user__username='alex'),title='New challenge unlocked',defaults={'body':'Capture the Moment is ready when you are.','kind':'challenge'})
   self.stdout.write(self.style.SUCCESS('Demo data seeded.'))

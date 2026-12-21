@@ -688,55 +688,6 @@ body {
 }
 
 /* Public display: quiet board, no legacy blue and no live badge. */
-.public-display-v3 {
-  background: var(--bg);
-  color: var(--text)
-}
-
-.public-display-v3::before {
-  background: var(--theme-bg-image, url("/quest-media/graphics/youth-dashboard-bg.png")) center/cover no-repeat;
-  opacity: .1
-}
-
-.public-board-status {
-  background: var(--tile1);
-  color: var(--text);
-  border-color: var(--border)
-}
-
-.public-v3-hero {
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
-  box-shadow: var(--q-shadow)
-}
-
-.public-v3-hero p,
-.public-v3-footer,
-.public-v3-header small {
-  color: var(--muted)
-}
-
-.public-v3-stats>div,
-.public-v3-groups,
-.public-v3-risers,
-.public-v3-event {
-  background: var(--surface);
-  border-color: var(--border);
-  box-shadow: var(--q-shadow)
-}
-
-
-
-
-
-
-
-
-
-.public-v3-event .eyebrow {
-  color: var(--accent)
-}
 
 /* Calendar controls are styled consistently even when rendered outside the custom popover. */
 .rdp-root {
@@ -786,8 +737,7 @@ body {
 }
 
 /* Loading uses the active theme, not a separate blue/grey system. */
-.themed-loading,
-.public-load-state {
+.themed-loading {
   background: var(--bg);
   color: var(--text)
 }
@@ -925,26 +875,6 @@ body {
   .profile-actions .btn {
     width: 100%
   }
-
-  .public-v3-grid {
-    grid-template-columns: 1fr
-  }
-
-  .public-v3-stats {
-    grid-template-columns: 1fr 1fr
-  }
-
-  .public-v3-hero {
-    border-radius: 18px
-  }
-
-  .public-v3-header {
-    gap: 7px
-  }
-
-  .public-board-status {
-    display: none
-  }
 }
 
 @media(max-width:430px) {
@@ -963,12 +893,6 @@ body {
     width: 132px;
     height: 132px;
     margin: auto
-  }
-
-  
-
-  .public-v3-stats {
-    grid-template-columns: 1fr
   }
 
   .top-actions {

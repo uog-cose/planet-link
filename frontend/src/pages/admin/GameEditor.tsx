@@ -204,6 +204,7 @@ export function GameEditor() {
   const [targetId, setTargetId] = useState("");
   const [targetIds, setTargetIds] = useState<string[]>([]);
   const [gameConfig, setGameConfig] = useState<any>({});
+  const [configText, setConfigText] = useState<Record<string, string>>({});
   const [confirm, setConfirm] = useState<any>(null);
   const [editingAssignment, setEditingAssignment] = useState<any>(null);
   const { show } = useToast();
@@ -266,6 +267,7 @@ export function GameEditor() {
     setScoringPolicy("best");
     setRanges(defaultScoring("drawing", {}));
     setGameConfig({});
+    setConfigText({});
     setTarget("group");
     setTargetId("");
     setTargetIds([]);
@@ -303,6 +305,7 @@ export function GameEditor() {
     setRetries(g.retries_per_player || 3);
     setScoringPolicy(g.scoring_policy === "last" ? "last" : "best");
     setGameConfig(g.game_config || {});
+    setConfigText({});
     setStep(1);
   }
   function setRange(i: number, key: string, value: string) {
@@ -314,15 +317,54 @@ export function GameEditor() {
     );
   }
   function setConfig(key: string, value: any) {
-    setGameConfig((x: any) => {
-      const next = { ...x, [key]: value };
-      if (
-        ["difficulty", "digits", "gridSize", "targetCount"].includes(key) &&
-        (!x.scoring || !x.scoring.length)
-      )
-        setRanges(defaultScoring(kind, next));
-      return next;
-    });
+    const next = { ...gameConfig, [key]: value };
+    if (["difficulty", "digits", "gridSize", "targetCount"].includes(key))
+      setRanges((r) =>
+        JSON.stringify(r) === JSON.stringify(defaultScoring(kind, gameConfig))
+          ? defaultScoring(kind, next)
+          : r,
+      );
+    setGameConfig(next);
+  }
+  // Numeric config fields keep the raw text while editing so clearing or
+  // typing a multi-digit value doesn't snap to a clamped number mid-keystroke.
+  function numberConfigProps(
+    key: "difficulty" | "digits" | "targetCount",
+    min: number,
+    max: number,
+    fallback: number,
+  ) {
+    const current = Number(gameConfig[key] || fallback);
+    const draft = configText[key];
+    return {
+      type: "number" as const,
+      min,
+      max,
+      value: draft ?? String(Number.isFinite(current) ? current : fallback),
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+        const raw = e.target.value;
+        setConfigText((t) => ({ ...t, [key]: raw }));
+        if (raw.trim() === "") return;
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed >= min && parsed <= max)
+          setConfig(key, Math.round(parsed));
+      },
+      onBlur: () => {
+        const pending = configText[key];
+        if (pending === undefined) return;
+        const parsed = Number(pending);
+        const value =
+          pending.trim() === "" || !Number.isFinite(parsed)
+            ? fallback
+            : Math.max(min, Math.min(max, Math.round(parsed)));
+        setConfig(key, value);
+        setConfigText((t) => {
+          const next = { ...t };
+          delete next[key];
+          return next;
+        });
+      },
+    };
   }
   function setScore(i: number, key: string, value: string) {
     const clean = value.replace(/[^0-9.]/g, "");
@@ -438,30 +480,12 @@ export function GameEditor() {
     ) : kind === "sequence" ? (
       <label>
         Sequence length
-        <input
-          type="number"
-          min="1"
-          value={gameConfig.difficulty ?? 6}
-          onChange={(e) =>
-            setConfig("difficulty", Math.max(1, Number(e.target.value) || 1))
-          }
-        />
+        <input {...numberConfigProps("difficulty", 1, 16, 6)} />
       </label>
     ) : kind === "number_memory" ? (
       <label>
         Digits
-        <input
-          type="number"
-          min="4"
-          max="12"
-          value={gameConfig.digits || 7}
-          onChange={(e) =>
-            setConfig(
-              "digits",
-              Math.max(4, Math.min(12, Number(e.target.value) || 7)),
-            )
-          }
-        />
+        <input {...numberConfigProps("digits", 4, 12, 7)} />
       </label>
     ) : kind === "visual_memory" ? (
       <>
@@ -479,18 +503,7 @@ export function GameEditor() {
         </label>
         <label>
           Target squares
-          <input
-            type="number"
-            min="2"
-            max="20"
-            value={gameConfig.targetCount || 4}
-            onChange={(e) =>
-              setConfig(
-                "targetCount",
-                Math.max(2, Math.min(20, Number(e.target.value) || 4)),
-              )
-            }
-          />
+          <input {...numberConfigProps("targetCount", 2, 20, 4)} />
         </label>
       </>
     ) : kind === "typing" ? (
@@ -775,6 +788,7 @@ export function GameEditor() {
                           const k = e.target.value;
                           setKind(k);
                           setGameConfig({});
+                          setConfigText({});
                           setRanges(defaultScoring(k, {}));
                         }}
                       >

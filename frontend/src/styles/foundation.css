@@ -2133,8 +2133,7 @@ select {
 
 .search-select-menu,
 .calendar-popover-portal,
-.modal,
-.public-program-menu {
+.modal {
     background: color-mix(in srgb, var(--surface) 88%, transparent) !important;
     border-color: var(--q-border) !important;
     color: var(--q-ink) !important;
@@ -2148,9 +2147,6 @@ select {
 
 
 /* Public / auth */
-.public-display {
-    background: var(--q-paper) !important
-}
 
 
 
@@ -2451,9 +2447,7 @@ select {
 }
 
 .games-empty,
-.instance-page-error,
-.public-program-empty,
-.public-program-error {
+.instance-page-error {
     padding: 34px;
     text-align: center;
     border: 1px dashed var(--border);
@@ -2659,34 +2653,6 @@ select {
     border-radius: 50%;
     background: var(--tile2);
     font-weight: 900
-}
-
-
-
-
-
-.public-program-picker,
-.public-program-options {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap
-}
-
-.public-program-menu {
-    position: absolute;
-    z-index: 200;
-    max-width: 360px;
-    max-height: 360px;
-    overflow: auto;
-    padding: 8px;
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    box-shadow: var(--q-shadow-lg)
-}
-
-.public-program-search input {
-    min-width: 220px
 }
 
 .public-rating {
@@ -3219,7 +3185,6 @@ select {
 
 .modal,
 .search-select-menu,
-.public-program-menu,
 .calendar-popover-portal,
 .config-link-card,
 .map-address-suggestions {
@@ -3439,30 +3404,6 @@ select {
     z-index: 10001 !important
 }
 
-.public-header.compact {
-    max-width: 1300px;
-    width: 100%;
-    margin: 0 auto;
-    padding: 0 0 14px;
-    display: flex;
-    align-items: center;
-    gap: 12px
-}
-
-
-
-
-
-
-
-
-
-
-
-.public-event-list .event-timeline-row {
-    padding: 10px 0
-}
-
 .event-timeline {
     display: grid;
     gap: 0
@@ -3502,84 +3443,6 @@ select {
     opacity: .65
 }
 
-.public-picker-label {
-    display: block;
-    margin: 0 0 5px;
-    font-size: 10px;
-    font-weight: 900;
-    letter-spacing: .1em;
-    text-transform: uppercase;
-    color: var(--muted)
-}
-
-.public-program-trigger {
-    width: 100%;
-    min-height: 50px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 9px 13px;
-    border: 1px solid var(--border);
-    border-radius: 13px;
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: 0 8px 24px var(--color-rgba-0-0-0-18);
-    text-align: left;
-    cursor: pointer
-}
-
-.public-program-trigger>span {
-    display: grid;
-    gap: 2px;
-    min-width: 0
-}
-
-.public-program-trigger strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap
-}
-
-.public-program-trigger small {
-    color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap
-}
-
-.public-program-empty,
-.public-program-more {
-    padding: 9px;
-    margin: 0;
-    text-align: center;
-    font-size: 12px
-}
-
-.public-load-state {
-    min-height: 50vh;
-    display: grid;
-    place-items: center;
-    align-content: center;
-    gap: 12px
-}
-
-.public-load-error {
-    max-width: 480px;
-    width: calc(100% - 32px);
-    padding: 10px 12px;
-    border-radius: 10px;
-    text-align: center
-}
-
-.public-program-menu,
-.public-program-trigger{
-    background: var(--header);
-    color: var(--text)
-}
-
-.public-groups .card:first-child,
-.public-program-trigger,
 .toast,
 .unsaved-bar,
 .award-celebration,
@@ -4122,46 +3985,9 @@ select {
     pointer-events: none !important
 }
 
-
-
-.public-load-error {
-    padding: 16px;
-    border-radius: 16px;
-    background: color-mix(in srgb, var(--danger) 10%, var(--surface));
-    color: var(--danger)
-}
-
-.public-load-state {
-    padding: 30px;
-    text-align: center;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 20px
-}
-
-.public-picker-label{
-    color: var(--text)
-}
-
 .public-points-queue {
     display: grid;
     gap: 10px
-}
-
-.public-program-more,
-.public-program-trigger {
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text);
-    border-radius: 12px
-}
-
-.public-program-trigger {
-    padding: 9px 12px
-}
-
-.public-program-more {
-    padding: 7px 10px
 }
 
 
@@ -4440,9 +4266,6 @@ select {
 }
 
 /* Final login composition overrides: keep artwork crisp, UI text separated from artwork, and prevent legacy breakpoint rules from reintroducing the old layout. */
-@media (max-width:760px) {}
-
-@media (max-width:480px) {}
 
 
 /* Scratch-card assignment selectors must sit above sibling reward cards. */

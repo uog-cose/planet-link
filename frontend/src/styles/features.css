@@ -339,26 +339,6 @@
   min-height: 130px
 }
 
-
-
-
-
-
-
-
-
-
-
-.public-v3-grid {
-  align-items: start
-}
-
-.public-v3-groups,
-.public-v3-risers {
-  min-width: 0;
-  overflow: hidden
-}
-
 .game-art-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1579,3 +1559,5 @@
   }
 }.yq-kid-team-total{margin:2px 0 8px;color:var(--muted);font-size:.78rem;font-weight:650}
 .public-request-email{display:inline-flex;align-items:center;gap:6px;margin-top:5px;color:var(--accent);font-size:.84rem;font-weight:700;text-decoration:none}.public-request-email:hover{text-decoration:underline}
+.game-attempts{display:grid;gap:8px;margin-top:12px;text-align:left}
+.game-attempt-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}

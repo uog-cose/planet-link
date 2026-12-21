@@ -130,12 +130,19 @@ export function Activity() {
                         x.claimed_at ||
                         x.completed_at,
                     ).toLocaleString()}
+                    {current.key === "games" && x.raw_score != null
+                      ? ` · ${Number(x.raw_score)} ${x.score_unit || "score"}`
+                      : ""}
                   </span>
                 </div>
                 {current.key === "attendance" ? (
                   <b>Checked in</b>
                 ) : current.key === "games" ? (
-                  <b>+{Number(x.xp_awarded || 0)} XP</b>
+                  Number(x.xp_awarded || 0) > 0 ? (
+                    <b>+{Number(x.xp_awarded)} XP awarded</b>
+                  ) : (
+                    <b>{Number(x.attempt_xp || 0)} XP scored</b>
+                  )
                 ) : (
                   x.amount !== undefined && (
                     <b>

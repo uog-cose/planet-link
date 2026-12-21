@@ -318,7 +318,7 @@ def public_points_request(request):
         comment=comment, email=email, rating=rating, submitted_ip_hash=ip_hash,
     )
     for worker_profile in Profile.objects.filter(role__in=['worker','admin'], programme=qr.profile.programme, user__is_active=True):
-        create_notification(profile=worker_profile, title='New public points feedback', body=f'{name} ({email}) rated {qr.profile.gamertag} {rating}/5.', kind='approval', url='/worker/points')
+        create_notification(profile=worker_profile, title='New public points feedback', body=f'{name} rated {qr.profile.gamertag} {rating}/5.', kind='approval', url='/worker/points')
     return ok({'accepted': True, 'message': 'Thanks. Your feedback has been sent to the youth worker for review.'}, 201)
 
 

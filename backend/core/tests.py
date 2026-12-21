@@ -1476,6 +1476,13 @@ class PublicPointsQrTests(TestCase):
 
     def test_worker_reviews_public_request_and_awards_public_points(self):
         self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','email':'jordan@example.org','organisation':'Org','comment':'Helpful and welcoming','rating':4}), content_type='application/json')
+        submission_note = Notification.objects.filter(profile=self.worker, title='New public points feedback').latest('id')
+        self.assertNotIn('jordan@example.org', submission_note.body)
+        legacy_note = Notification.objects.create(
+            profile=self.worker, title='New public points feedback',
+            body='Jordan (jordan@example.org) rated Nova 4/5.',
+            kind='approval', url='/worker/points',
+        )
         self.assertEqual(self.login_worker().status_code, 200)
         listing = self.client.get('/api/points/public-requests/')
         self.assertEqual(listing.status_code, 200)
@@ -1486,7 +1493,25 @@ class PublicPointsQrTests(TestCase):
         self.youth.refresh_from_db()
         self.assertEqual(self.youth.current_xp, 25)
         self.assertTrue(XPTransaction.objects.filter(target=self.youth, source='public-points', amount=25).exists())
-        self.assertEqual(PublicPointRequest.objects.get(id=request_id).status, 'approved')
+        reviewed_request = PublicPointRequest.objects.get(id=request_id)
+        self.assertEqual(reviewed_request.status, 'approved')
+        self.assertEqual(reviewed_request.email, '')
+        legacy_note.refresh_from_db()
+        self.assertEqual(legacy_note.body, 'Jordan rated Nova 4/5.')
+        listing = self.client.get('/api/points/public-requests/')
+        self.assertEqual(listing.json()['items'][0]['email'], '')
+
+    def test_rejecting_public_request_clears_email(self):
+        self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','email':'jordan@example.org','organisation':'Org','comment':'Spam','rating':1}), content_type='application/json')
+        self.assertEqual(self.login_worker().status_code, 200)
+        request_id = self.client.get('/api/points/public-requests/').json()['items'][0]['id']
+        review = self.client.post('/api/points/public-requests/review/', data=json.dumps({'requestId':request_id,'decision':'reject'}), content_type='application/json')
+        self.assertEqual(review.status_code, 200)
+        rejected = PublicPointRequest.objects.get(id=request_id)
+        self.assertEqual(rejected.status, 'rejected')
+        self.assertEqual(rejected.email, '')
+        self.youth.refresh_from_db()
+        self.assertEqual(self.youth.current_xp, 0)
 
     def test_worker_cannot_exceed_worker_public_point_limit(self):
         self.client.post('/api/public/points-request/', data=json.dumps({'token':self.raw_token,'name':'Jordan','email':'jordan@example.org','organisation':'Org','comment':'Good','rating':3}), content_type='application/json')
@@ -2154,6 +2179,41 @@ class AttendanceAndScoringReleaseRegressionTests(TestCase):
         self.assertEqual(self.player.current_xp, 100)
         self.assertEqual(XPTransaction.objects.filter(target=self.player, source='benchmark-game').count(), 1)
 
+    def test_attempt_breakdown_shows_each_attempt_score_and_best_xp(self):
+        game = Challenge.objects.create(
+            programme=self.programme, kind='reaction', title='Scored reaction',
+            description='Three rounds', retries_per_player=2,
+            game_config={'scoring':[{'maxMs':250,'xp':100},{'maxMs':5000,'xp':20}]},
+        )
+        assignment = GameAssignment.objects.create(game=game, assigned_by=self.worker_user, target_profile=self.player)
+        self.login()
+        first_id = self._start_reaction(game, assignment)
+        first = self._submit_reaction(first_id, 400)
+        self.assertEqual(first.status_code, 201, first.content)
+        first_body = first.json()
+        self.assertFalse(first_body['finalAttempt'])
+        self.assertEqual(first_body['attemptXp'], 20)
+        self.assertEqual(first_body['bestXp'], 20)
+        self.assertEqual(len(first_body['attempts']), 1)
+        self.assertEqual(first_body['attempts'][0]['attemptXp'], 20)
+        self.assertTrue(first_body['attempts'][0]['isBest'])
+        self.assertFalse(first_body['attempts'][0]['isSelected'])
+        activity = self.client.get('/api/dashboard/').json()['activityTabs']['games']
+        row = next(item for item in activity if item['attemptId'] == first_id)
+        self.assertEqual(row['attempt_xp'], 20)
+        second_id = self._start_reaction(game, assignment)
+        second = self._submit_reaction(second_id, 200)
+        self.assertEqual(second.status_code, 201, second.content)
+        second_body = second.json()
+        self.assertTrue(second_body['finalAttempt'])
+        self.assertEqual(second_body['attemptXp'], 100)
+        self.assertEqual(second_body['bestXp'], 100)
+        self.assertEqual(second_body['xp'], 100)
+        self.assertEqual([row['attemptXp'] for row in second_body['attempts']], [20, 100])
+        self.assertTrue(second_body['attempts'][1]['isBest'])
+        self.assertTrue(second_body['attempts'][1]['isSelected'])
+        self.assertFalse(second_body['attempts'][0]['isSelected'])
+
     def test_legacy_paid_benchmark_assignment_requires_reassignment_before_more_rounds(self):
         game = Challenge.objects.create(
             programme=self.programme, kind='reaction', title='Legacy reaction',
@@ -2173,6 +2233,23 @@ class AttendanceAndScoringReleaseRegressionTests(TestCase):
         }), content_type='application/json')
         self.assertEqual(response.status_code, 409)
         self.assertEqual(GameAttempt.objects.filter(assignment=assignment).count(), 1)
+        # The unpublished legacy lifecycle must not be visible to the player,
+        # but a staff reassignment should create a fresh visible lifecycle.
+        listing = self.client.get('/api/challenges/').json()['items']
+        self.assertFalse(any(item['assignmentId'] == assignment.id for item in listing))
+        dashboard = self.client.get('/api/dashboard/').json()
+        self.assertFalse(any(item['assignmentId'] == assignment.id for item in dashboard['challenges']))
+        self.login('release-worker')
+        reassigned = self.client.post('/api/staff/games/', data=json.dumps({
+            'action':'reassign_assignment','assignmentId':assignment.id,'profileId':self.player.id,
+        }), content_type='application/json')
+        self.assertEqual(reassigned.status_code, 200, reassigned.content)
+        new_assignment_id = reassigned.json()['id']
+        self.login()
+        listing = self.client.get('/api/challenges/').json()['items']
+        self.assertTrue(any(item['assignmentId'] == new_assignment_id for item in listing))
+        dashboard = self.client.get('/api/dashboard/').json()
+        self.assertTrue(any(item['assignmentId'] == new_assignment_id for item in dashboard['challenges']))
 
     def _drawing_payload(self, game, assignment, client_id, good):
         import math
@@ -2212,6 +2289,40 @@ class AttendanceAndScoringReleaseRegressionTests(TestCase):
         self.assertGreater(first.json()['accuracy'], second.json()['accuracy'])
         return game, assignment, first.json(), second.json()
 
+    def test_drawing_attempt_breakdown_shows_each_attempt_score(self):
+        game = Challenge.objects.create(
+            programme=self.programme, kind='drawing', title='Scored drawing',
+            description='Two rounds', shape='circle', retries_per_player=2,
+            scoring_policy='best',
+            score_ranges=[{'min': 50, 'max': 100, 'xp': 100}, {'min': 0, 'max': 49, 'xp': 5}],
+        )
+        assignment = GameAssignment.objects.create(game=game, assigned_by=self.worker_user, target_profile=self.player)
+        self.login()
+        first = self.client.post('/api/drawings/submit/', data=json.dumps(
+            self._drawing_payload(game, assignment, 'breakdown-first', True)
+        ), content_type='application/json')
+        self.assertEqual(first.status_code, 201, first.content)
+        first_body = first.json()
+        self.assertFalse(first_body['finalAttempt'])
+        first_xp = first_body['attemptXp']
+        self.assertEqual(first_body['bestXp'], first_xp)
+        self.assertEqual(len(first_body['attempts']), 1)
+        self.assertEqual(first_body['attempts'][0]['attemptXp'], first_xp)
+        self.assertTrue(first_body['attempts'][0]['isBest'])
+        second = self.client.post('/api/drawings/submit/', data=json.dumps(
+            self._drawing_payload(game, assignment, 'breakdown-second', False)
+        ), content_type='application/json')
+        self.assertEqual(second.status_code, 201, second.content)
+        second_body = second.json()
+        self.assertTrue(second_body['finalAttempt'])
+        self.assertEqual(len(second_body['attempts']), 2)
+        self.assertEqual(second_body['bestXp'], first_xp)
+        self.assertEqual(second_body['awardedXp'], first_xp)
+        self.assertEqual(second_body['attempts'][0]['attemptXp'], first_xp)
+        self.assertTrue(second_body['attempts'][0]['isBest'])
+        self.assertTrue(second_body['attempts'][0]['isSelected'])
+        self.assertEqual(second_body['attempts'][1]['attemptXp'], second_body['attemptXp'])
+
     def test_legacy_paid_drawing_assignment_requires_reassignment_before_more_attempts(self):
         game = Challenge.objects.create(
             programme=self.programme, kind='drawing', title='Legacy drawing',
@@ -2229,6 +2340,21 @@ class AttendanceAndScoringReleaseRegressionTests(TestCase):
         ), content_type='application/json')
         self.assertEqual(response.status_code, 409)
         self.assertEqual(DrawingSubmission.objects.filter(assignment=assignment).count(), 1)
+        listing = self.client.get('/api/challenges/').json()['items']
+        self.assertFalse(any(item['assignmentId'] == assignment.id for item in listing))
+        dashboard = self.client.get('/api/dashboard/').json()
+        self.assertFalse(any(item['assignmentId'] == assignment.id for item in dashboard['challenges']))
+        self.login('release-worker')
+        reassigned = self.client.post('/api/staff/games/', data=json.dumps({
+            'action':'reassign_assignment','assignmentId':assignment.id,'profileId':self.player.id,
+        }), content_type='application/json')
+        self.assertEqual(reassigned.status_code, 200, reassigned.content)
+        new_assignment_id = reassigned.json()['id']
+        self.login()
+        listing = self.client.get('/api/challenges/').json()['items']
+        self.assertTrue(any(item['assignmentId'] == new_assignment_id for item in listing))
+        dashboard = self.client.get('/api/dashboard/').json()
+        self.assertTrue(any(item['assignmentId'] == new_assignment_id for item in dashboard['challenges']))
 
     def test_drawing_best_policy_uses_highest_accuracy_and_awards_once(self):
         game, assignment, first, second = self._run_drawing_policy('best')

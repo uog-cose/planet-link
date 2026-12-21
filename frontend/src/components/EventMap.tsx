@@ -71,6 +71,7 @@ export function EventMap({
   onChange,
   onDirections,
   expandable = true,
+  locate = true,
 }: {
   value: EventMapValue;
   events?: EventMapValue[];
@@ -79,6 +80,7 @@ export function EventMap({
   onChange?: (v: { lat: number; lng: number }) => void;
   onDirections?: () => void;
   expandable?: boolean;
+  locate?: boolean;
 }) {
   const el = useRef<HTMLDivElement | null>(null);
   const map = useRef<L.Map | null>(null);
@@ -101,6 +103,7 @@ export function EventMap({
 
   useEffect(() => {
     if (
+      !locate ||
       userLocationRequested.current ||
       typeof navigator === "undefined" ||
       !navigator.geolocation

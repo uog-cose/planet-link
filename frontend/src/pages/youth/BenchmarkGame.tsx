@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { flushOfflineQueue, queueWrite } from "../../offlineQueue";
 import { Button, Card, Pill } from "../../components/ui";
 import { celebrateAward } from "../../components/AwardCelebration";
+import { GameAttemptBreakdown } from "../../components/GameAttemptBreakdown";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -114,16 +115,19 @@ export function BenchmarkGame() {
       "yq_suppress_reward_celebration_until",
       String(Date.now() + 7000),
     );
+    const attemptXp = Number(r.attemptXp || 0);
+    const bestXp = Number(r.bestXp ?? attemptXp);
     celebrateAward({
       title: r.finalAttempt
         ? `+${r.xp || 0} XP awarded`
-        : "Attempt recorded — XP pending",
+        : "Attempt recorded",
       body: r.finalAttempt
         ? "Great work — your selected game result has been recorded."
-        : `Your ${r.scoringPolicy === "best" ? "best" : "last"} result will determine XP after your final attempt.`,
+        : `You scored ${attemptXp} XP this attempt. Best so far: ${bestXp} XP.`,
       kind: "game-score",
+      pending: !r.finalAttempt,
       performance: Number(r.selectedPerformance ?? r.performance ?? 0),
-      xp: Number(r.xp || 0),
+      xp: r.finalAttempt ? Number(r.xp || 0) : attemptXp,
     });
     setResult(r);
     setAttempt(null);
@@ -336,7 +340,7 @@ function Frame({
           <h2>
             {result.finalAttempt
               ? `+${result.xp || 0} XP awarded`
-              : "XP pending until your final attempt"}
+              : `${Number(result.attemptXp || 0)} XP scored this attempt`}
           </h2>
           <p>
             {result.finalAttempt && result.selectedScore != null
@@ -353,9 +357,16 @@ function Frame({
           </p>
           {!result.finalAttempt && (
             <p className="muted">
-              This result is recorded immediately. Your selected result will determine XP after the final round.
+              This attempt scored {Number(result.attemptXp || 0)} XP.
+              {result.bestXp != null
+                ? ` Best so far: ${Number(result.bestXp)} XP.`
+                : ""}{" "}
+              Your{" "}
+              {result.scoringPolicy === "best" ? "best" : "last"} attempt will
+              determine the final XP after the final round.
             </p>
           )}
+          <GameAttemptBreakdown attempts={result.attempts} />
           <Pill>
             {Number(result.attemptsRemaining || 0) > 0
               ? `${result.attemptsRemaining} rounds left`
@@ -677,11 +688,6 @@ function Typing(p: Props) {
   const [now, setNow] = useState(Date.now());
   const left = useCountdown(p.game.endAt);
   useEffect(() => {
-    if (!p.attempt) {
-      setText("");
-      setStarted(null);
-      return;
-    }
     setText("");
     setStarted(null);
     setNow(Date.now());
@@ -692,14 +698,15 @@ function Typing(p: Props) {
     return () => window.clearInterval(id);
   }, [started]);
   const challenge = String(p.attempt?.challenge?.text || "");
-  const elapsed = Math.max(0, now - (started || now));
+  const elapsed = started ? Math.max(0, now - started) : 0;
   const chars = Math.min(text.length, challenge.length);
   const correct = Array.from(
     { length: chars },
     (_, i) => text[i] === challenge[i],
   ).filter(Boolean).length;
   const accuracy = chars ? Math.round((correct / chars) * 100) : 100;
-  const wpm = elapsed > 0 ? Math.round(correct / 5 / (elapsed / 60000)) : 0;
+  const wpm =
+    started && elapsed > 0 ? Math.round(correct / 5 / (elapsed / 60000)) : 0;
   return (
     <Frame {...p}>
       {
@@ -712,11 +719,11 @@ function Typing(p: Props) {
         >
           <div className="typing-metrics">
             <div>
-              <strong>{wpm}</strong>
+              <strong>{started ? wpm : "–"}</strong>
               <span>WPM</span>
             </div>
             <div>
-              <strong>{accuracy}%</strong>
+              <strong>{started ? `${accuracy}%` : "–"}</strong>
               <span>Accuracy</span>
             </div>
             <div>
@@ -757,13 +764,16 @@ function Typing(p: Props) {
             <textarea
               autoFocus
               value={text}
-              onFocus={() => {
-                if (!started) setStarted(Date.now());
-              }}
               onPaste={(e) => e.preventDefault()}
-              onChange={(e) =>
-                setText(e.target.value.slice(0, challenge.length))
-              }
+              onChange={(e) => {
+                const next = e.target.value.slice(0, challenge.length);
+                if (!started && next.length > 0) {
+                  const timestamp = Date.now();
+                  setStarted(timestamp);
+                  setNow(timestamp);
+                }
+                setText(next);
+              }}
               spellCheck={false}
             />
           </label>
