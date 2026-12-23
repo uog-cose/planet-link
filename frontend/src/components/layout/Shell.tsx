@@ -112,7 +112,7 @@ function notificationToAward(n: any): AwardDetail {
     body: n.body,
     kind,
     performance,
-    url: n.url,
+    url: String(n.url || "/notifications").trim() || "/notifications",
   };
 }
 

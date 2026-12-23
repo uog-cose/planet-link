@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { CheckCircle2, Crosshair, LockKeyhole, Trophy } from "lucide-react";
+import { avatarAsset } from "./QuestArt";
 import "./FrogMilestoneTrack.css";
 
 export type FrogMilestone = {
@@ -11,7 +12,13 @@ export type FrogMilestone = {
   mysteryBox?: boolean;
 };
 
-type Props = { currentXp: number; awards: readonly FrogMilestone[] };
+type Props = {
+  currentXp: number;
+  awards: readonly FrogMilestone[];
+  avatar?: string | null;
+  avatarImageUrl?: string | null;
+  playerName?: string | null;
+};
 type Stop = FrogMilestone & { threshold: number; label: string; color: string; key: string; bottom: number };
 
 const MIN_HEIGHT = 520;
@@ -32,12 +39,23 @@ function milestoneColor(value: unknown): string {
     : "var(--kid-purple, #7046df)";
 }
 
-export function FrogMilestoneTrack({ currentXp, awards }: Props) {
+export function FrogMilestoneTrack({
+  currentXp,
+  awards,
+  avatar,
+  avatarImageUrl,
+  playerName,
+}: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const frogRef = useRef<HTMLDivElement>(null);
   const previousXpRef = useRef(nonNegative(currentXp));
   const [isJumping, setIsJumping] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const xp = nonNegative(currentXp);
+  const avatarSrc = !avatarFailed
+    ? avatarImageUrl || avatarAsset(avatar)
+    : avatarAsset(avatar);
+  const displayName = String(playerName || "").trim();
 
   const stops = useMemo<Stop[]>(() => {
     const valid = (Array.isArray(awards) ? awards : [])
@@ -94,7 +112,14 @@ export function FrogMilestoneTrack({ currentXp, awards }: Props) {
   return (
     <article className="yq-kid-score-card yq-kid-score-you yq-frog-card">
       <div className="yq-kid-score-top">
-        <span className="yq-frog-heading-icon" aria-hidden="true">🐸</span>
+        <span className="yq-frog-heading-icon" aria-hidden="true">
+          <img
+            src={avatarSrc}
+            alt=""
+            loading="eager"
+            onError={() => setAvatarFailed(true)}
+          />
+        </span>
         <span className="yq-kid-chip">Your progress</span>
       </div>
       <div className="yq-frog-score-row">
@@ -108,8 +133,8 @@ export function FrogMilestoneTrack({ currentXp, awards }: Props) {
       </div>
       {stops.length ? (
         <div className="yq-frog-viewport">
-          <button type="button" className="yq-frog-recenter" onClick={() => centerOnFrog()} aria-label="Center the view on your frog">
-            <Crosshair size={15} /><span>Find frog</span>
+          <button type="button" className="yq-frog-recenter" onClick={() => centerOnFrog()} aria-label="Center the view on your progress">
+            <Crosshair size={15} /><span>Find me</span>
           </button>
           <div className="yq-frog-scroll" ref={scrollRef} tabIndex={0} aria-label="Scrollable milestone track">
             <div className="yq-frog-track" style={{ height: `${trackHeight}px` }}>
@@ -126,12 +151,27 @@ export function FrogMilestoneTrack({ currentXp, awards }: Props) {
                   </div>
                 );
               })}
-              <div ref={frogRef} className={`yq-frog-avatar${isJumping ? " is-jumping" : ""}`} style={{ bottom: `${frogBottom}px` }} role="img" aria-label={`Frog position: ${xp.toLocaleString()} XP`}>🐸</div>
+              <div
+                ref={frogRef}
+                className={`yq-frog-avatar${isJumping ? " is-jumping" : ""}`}
+                style={{ bottom: `${frogBottom}px` }}
+                role="img"
+                aria-label={`${displayName || "Your"} progress: ${xp.toLocaleString()} XP`}
+              >
+                <span className="yq-progress-marker-photo" aria-hidden="true">
+                  <img
+                    src={avatarSrc}
+                    alt=""
+                    loading="eager"
+                    onError={() => setAvatarFailed(true)}
+                  />
+                </span>
+              </div>
             </div>
           </div>
         </div>
       ) : (
-        <div className="yq-frog-empty"><span aria-hidden="true">🐸</span><div><strong>Your adventure is ready!</strong><p>Your youth worker or administrator hasn't configured any XP milestones yet.</p></div></div>
+        <div className="yq-frog-empty"><span className="yq-progress-empty-avatar" aria-hidden="true"><img src={avatarSrc} alt="" onError={() => setAvatarFailed(true)} /></span><div><strong>Your adventure is ready!</strong><p>Your youth worker or administrator hasn't configured any XP milestones yet.</p></div></div>
       )}
       <div className="yq-frog-footer" aria-live="polite">
         {nextStop ? <><Trophy size={16} aria-hidden="true" /><span><strong>{(nextStop.threshold - xp).toLocaleString()} XP to go</strong> until {nextStop.label}</span></>

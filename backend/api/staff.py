@@ -1003,7 +1003,7 @@ def game_assignments(request):
             AuditLog.objects.create(actor=request.user,action='game_assignment_reassigned',target=str(existing_group.id),detail={'gameId':game.id,'groupId':group.id,'reason':'completed_group_lifecycle_reassigned'})
         assignment=GameAssignment.objects.create(game=game,assigned_by=request.user,target_group=group,due_at=body.get('dueAt') or game.due_at)
         members=group.members.filter(id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id'))
-        for member in members: create_notification(profile=member,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/challenges')
+        for member in members: create_notification(profile=member,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/games')
         programme.save(update_fields=['updated_at'])
         return ok({'id':assignment.id,'count':1},201)
     raw_ids = profile_ids if profile_ids is not None else ([body.get('profileId')] if body.get('profileId') else [])
@@ -1050,7 +1050,7 @@ def game_assignments(request):
             game=game, assigned_by=request.user, target_profile=profile,
             due_at=body.get('dueAt') or game.due_at
         ))
-        create_notification(profile=profile,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/challenges')
+        create_notification(profile=profile,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/games')
     if not created:return ok({'detail':'This game is already assigned to the selected players'},409)
     programme.save(update_fields=['updated_at'])
     return ok({'ids':[x.id for x in created],'count':len(created)},201)

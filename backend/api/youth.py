@@ -106,7 +106,7 @@ def dashboard(request):
         eligible = group.members.filter(id__in=profiles_in_programme(programme,include_inactive=True).values('id'))
         if not group.include_inactive_members:
             eligible = eligible.filter(user__is_active=True)
-        eligible_people = list(eligible.only('id', 'current_xp', 'programme_id'))
+        eligible_people = list(eligible.only('id', 'current_xp', 'programme_id', 'gamertag', 'avatar', 'avatar_image'))
         eligible_count = len(eligible_people)
         # The live average is based on each eligible member's current programme
         # XP. The collective ledger remains separate so departed members' earned
@@ -154,6 +154,21 @@ def dashboard(request):
             'targetXp': programme.target_xp,
             'progress': round(min(100, max(0, average_xp / max(1, programme.target_xp) * 100)), 1),
             'milestones': group_milestones,
+            'members': [
+                {
+                    'id': person.id,
+                    'gamertag': person.gamertag,
+                    'avatar': person.avatar,
+                    'avatarImageUrl': (
+                        request.build_absolute_uri(f'/api/profile/avatar-image/{person.id}/')
+                        if person.avatar_image else None
+                    ),
+                }
+                for person in sorted(
+                    eligible_people,
+                    key=lambda person: (str(person.gamertag or '').lower(), person.id),
+                )
+            ],
         })
     ranked_groups = sorted([g for g in group_rows if g['ranked']], key=lambda g: (-g['averageXpPerMember'], g['name'].lower(), g['id']))
     group_ranks = {g['id']: index for index, g in enumerate(ranked_groups, 1)}
@@ -262,6 +277,7 @@ def dashboard(request):
             personal_bests.append({'kind':kind,'label':label,'score':float(row.raw_score or 0),'unit':unit,'gameTitle':row.game.title})
     points_assigned=list(p.xp_transactions.filter(programme=programme,source__in=['staff','staff-award','staff-award-approved','qr-approved','point-award','qr-points']).order_by('-created_at')[:10].values('amount','reason','created_at','source'))
     attendance_dates=list(p.attendances.filter(programme=programme).order_by('-attendance_date').values_list('attendance_date',flat=True))
+    attendance_history=[{'attendance_date': day} for day in attendance_dates[:370]]
     today=programme_local_date(programme, now)
     attendance_date_set = set(attendance_dates)
     week_start = today - timedelta(days=today.weekday())
@@ -311,14 +327,24 @@ def dashboard(request):
     next_attendance_multiplier = attendance_streak_multiplier(programme, next_attendance_streak)
     next_attendance_rule = next((r for r in valid_attendance_rules if int(r.get('events', r.get('days', 0)) or 0) > attendance_streak), None)
     attendance_base_xp = max(0, int(programme.attendance_points or 0))
+    attendance_rules_payload = []
+    for rule in valid_attendance_rules:
+        try:
+            threshold = int(rule.get('events', rule.get('days', 0)) or 0)
+            multiplier = float(rule.get('multiplier', 1) or 1)
+        except (TypeError, ValueError):
+            continue
+        if threshold > 0 and multiplier >= 1:
+            attendance_rules_payload.append({'events': threshold, 'multiplier': multiplier})
     attendance_streak_payload = {
         'current': attendance_streak, 'hasAttendedCurrentEvent': today_attendance, 'hasAttendedToday': today_attendance, 'assignedDays': effective_attendance_days(p, programme),
         'baseXp': attendance_base_xp, 'currentMultiplier': current_attendance_multiplier,
         'nextMultiplier': next_attendance_multiplier, 'nextMilestone': next_attendance_rule,
+        'rules': attendance_rules_payload,
         'milestoneWithinDays': max(0, int(next_attendance_rule.get('events', next_attendance_rule.get('days', 0)) or 0) - attendance_streak) if next_attendance_rule else None,
         'nextRewardXp': int(round(attendance_base_xp * next_attendance_multiplier)),
     }
-    return ok({"loginStreak": login_streak_payload, "onsiteAttendanceStreak": attendance_streak_payload, "profile": {"gamertag": p.gamertag, "avatar": p.avatar, "avatarImageUrl": (request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None), "milestoneTier": milestone_tier(p, programme), "milestoneColor": milestone_color(p, programme), "currentXp": progress.current_xp, "lifetimeXp": progress.lifetime_xp, "level": progress.level, "streak": current_attendance_streak(p, programme), "groupXp": sum(int(g.get('xp',0) or 0) for g in groups)}, "groups": groups, "skills": skills, "badges": badges, "personalBests": personal_bests, "achievementStats": {"unlocked": achievement_unlocked, "total": achievement_total}, "awards": awards, "notifications": notes, "challenges": challenges, "drawings": drawings, "recentXp": recent_xp, "attendanceStats":{"last7":attendance_last7,"last28":attendance_last28,"daysLast7":sum(attendance_last7),"daysLast28":sum(attendance_last28),"trend":attendance_trend}, "rewardCards": reward_cards, "rewardAvailable": reward_available, "activityTabs":{"attendance":list(p.attendances.filter(programme=programme).order_by("-attended_at")[:10].values("attended_at","attendance_date")),"scratch":list(p.scratch_claims.filter(reward__programme=programme).order_by("-claimed_at")[:10].values("award_name","amount","claimed_at")),"games":game_activity,"pointsAssigned":points_assigned,"publicPoints":list(p.xp_transactions.filter(programme=programme,source__in=["public","public-points"]).order_by("-created_at")[:10].values("amount","reason","created_at"))}, "programme": programme and {"name":programme.name,"location":programme.location,"theme":programme.theme,"target_xp":programme.target_xp,"theme_config":programme.theme_config,"milestones":programme.milestones,"dashboardConfig":((programme.public_config or {}).get("youthDashboard", {}) if isinstance(programme.public_config,dict) else {})}, **events})
+    return ok({"loginStreak": login_streak_payload, "onsiteAttendanceStreak": attendance_streak_payload, "profile": {"gamertag": p.gamertag, "avatar": p.avatar, "avatarImageUrl": (request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None), "milestoneTier": milestone_tier(p, programme), "milestoneColor": milestone_color(p, programme), "currentXp": progress.current_xp, "lifetimeXp": progress.lifetime_xp, "level": progress.level, "streak": current_attendance_streak(p, programme), "groupXp": sum(int(g.get('xp',0) or 0) for g in groups)}, "groups": groups, "skills": skills, "badges": badges, "personalBests": personal_bests, "achievementStats": {"unlocked": achievement_unlocked, "total": achievement_total}, "awards": awards, "notifications": notes, "challenges": challenges, "drawings": drawings, "recentXp": recent_xp, "attendanceStats":{"last7":attendance_last7,"last28":attendance_last28,"daysLast7":sum(attendance_last7),"daysLast28":sum(attendance_last28),"trend":attendance_trend}, "attendanceHistory": attendance_history, "rewardCards": reward_cards, "rewardAvailable": reward_available, "activityTabs":{"attendance":list(p.attendances.filter(programme=programme).order_by("-attended_at")[:10].values("attended_at","attendance_date")),"scratch":list(p.scratch_claims.filter(reward__programme=programme).order_by("-claimed_at")[:10].values("award_name","amount","claimed_at")),"games":game_activity,"pointsAssigned":points_assigned,"publicPoints":list(p.xp_transactions.filter(programme=programme,source__in=["public","public-points"]).order_by("-created_at")[:10].values("amount","reason","created_at"))}, "programme": programme and {"name":programme.name,"location":programme.location,"theme":programme.theme,"target_xp":programme.target_xp,"theme_config":programme.theme_config,"milestones":programme.milestones,"dashboardConfig":((programme.public_config or {}).get("youthDashboard", {}) if isinstance(programme.public_config,dict) else {})}, **events})
 
 @require_http_methods(["POST"])
 def xp(request):
@@ -710,7 +736,9 @@ def profile_avatar_image(request, profile_id):
     actor=profile_for(request)
     try: target=Profile.objects.get(id=int(profile_id),role='youth') if actor.role in {'worker','admin'} else Profile.objects.get(id=int(profile_id),role='youth',user__is_active=True)
     except (TypeError,ValueError,Profile.DoesNotExist): return ok({'detail':'Avatar not found'},404)
-    if actor.role=='youth' and actor.id!=target.id:return ok({'detail':'Forbidden'},403)
+    if actor.role=='youth' and actor.id!=target.id:
+        shares_group=Group.objects.filter(members=actor).filter(members=target).exists()
+        if not shares_group:return ok({'detail':'Forbidden'},403)
     if not target.avatar_image or not target.avatar_image.storage.exists(target.avatar_image.name):return ok({'detail':'Avatar not found'},404)
     return FileResponse(target.avatar_image.open('rb'),content_type='image/jpeg' if target.avatar_image.name.lower().endswith(('.jpg','.jpeg')) else 'image/png')
 

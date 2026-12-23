@@ -520,6 +520,15 @@ class AttendanceAutomationTests(TestCase):
     def session(self):
         self.login('coach')
         return self.client.post('/api/attendance/session/',data='{}',content_type='application/json').json()['token']
+    def test_dashboard_exposes_ordered_attendance_multiplier_rules(self):
+        self.login('player')
+        response = self.client.get('/api/dashboard/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()['onsiteAttendanceStreak']['rules'],
+            [{'events': 3, 'multiplier': 1.3}, {'events': 7, 'multiplier': 1.5}],
+        )
+
     def test_attendance_awards_once_per_day_and_updates_streak(self):
         token=self.session(); self.client.logout(); self.login('player')
         first=self.client.post('/api/attendance/scan/',data=json.dumps({'token':token}),content_type='application/json').json()

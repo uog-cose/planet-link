@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Crosshair, LockKeyhole, Target, Trophy } from "lucide-react";
+import { CheckCircle2, Crosshair, LockKeyhole, Target, Trophy, Users } from "lucide-react";
+import { avatarAsset } from "./QuestArt";
 import "./GroupFrogMilestoneTrack.css";
 
 export type GroupMilestone = {
@@ -9,10 +10,39 @@ export type GroupMilestone = {
   unlocked?: boolean;
 };
 
+export type GroupMember = {
+  id?: number | string | null;
+  gamertag?: string | null;
+  avatar?: string | null;
+  avatarImageUrl?: string | null;
+};
+
+export function GroupMemberAvatar({
+  member,
+  className = "",
+}: {
+  member: GroupMember;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const fallback = avatarAsset(member?.avatar);
+  const src = failed ? fallback : member?.avatarImageUrl || fallback;
+  return (
+    <img
+      className={className}
+      src={src}
+      alt=""
+      loading="eager"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 type Props = {
   groupName: string;
   currentXp: number;
   milestones: readonly GroupMilestone[];
+  members?: readonly GroupMember[];
 };
 
 type Stop = {
@@ -45,6 +75,7 @@ export function GroupFrogMilestoneTrack({
   groupName,
   currentXp,
   milestones,
+  members = [],
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const squadRef = useRef<HTMLDivElement>(null);
@@ -98,6 +129,15 @@ export function GroupFrogMilestoneTrack({
     // unlocked at that same threshold. XP above the final gate stays at the top.
     return stops[stops.length - 1].bottom;
   }, [stops, xp]);
+  const players = useMemo(
+    () => (Array.isArray(members) ? members.filter(Boolean) : []),
+    [members],
+  );
+  const visiblePlayers = players.slice(0, 4);
+  const extraPlayers = Math.max(0, players.length - visiblePlayers.length);
+  const playerNames = players
+    .map((member) => String(member.gamertag || "").trim())
+    .filter(Boolean);
   const unlockedCount = stops.filter((stop) => xp >= stop.threshold).length;
   const nextStop = stops.find((stop) => xp < stop.threshold);
   const progressPercent = stops.length ? Math.min(100, Math.round((xp / maxThreshold) * 100)) : 0;
@@ -197,11 +237,30 @@ export function GroupFrogMilestoneTrack({
                   className={`yq-group-frog-squad${isJumping ? " is-jumping" : ""}`}
                   style={{ bottom: `${squadBottom}px` }}
                   role="img"
-                  aria-label={`Team position: ${formatXp(xp)} group XP`}
+                  aria-label={`Team position: ${formatXp(xp)} group XP${playerNames.length ? ` — ${playerNames.join(", ")}` : ""}`}
                 >
-                  <span className="yq-group-frog-friend friend-one" aria-hidden="true">🦊</span>
-                  <span className="yq-group-frog-friend friend-two" aria-hidden="true">🐸</span>
-                  <span className="yq-group-frog-friend friend-three" aria-hidden="true">🐼</span>
+                  <div className="yq-group-squad-stack">
+                    {visiblePlayers.length > 0 ? (
+                      visiblePlayers.map((member, index) => (
+                        <span
+                          className="yq-group-squad-member"
+                          key={member.id ?? `${member.gamertag || "member"}-${index}`}
+                          title={member.gamertag || "Group member"}
+                        >
+                          <GroupMemberAvatar member={member} />
+                        </span>
+                      ))
+                    ) : (
+                      <span className="yq-group-squad-member yq-group-squad-fallback">
+                        <Users size={18} aria-hidden="true" />
+                      </span>
+                    )}
+                    {extraPlayers > 0 && (
+                      <span className="yq-group-squad-member yq-group-squad-more">
+                        +{extraPlayers}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -216,7 +275,17 @@ export function GroupFrogMilestoneTrack({
         </>
       ) : (
         <div className="yq-group-frog-empty">
-          <div className="yq-group-frog-empty-squad" aria-hidden="true">🦊　🐸　🐼</div>
+          <div className="yq-group-frog-empty-squad" aria-hidden="true">
+            {players.length > 0 ? (
+              players.slice(0, 3).map((member, index) => (
+                <span key={member.id ?? `${member.gamertag || "member"}-${index}`}>
+                  <GroupMemberAvatar member={member} />
+                </span>
+              ))
+            ) : (
+              <span><Users size={20} /></span>
+            )}
+          </div>
           <div>
             <strong>Your team adventure is ready!</strong>
             <p>Your youth worker or administrator has not configured any group milestones yet. Your group's XP is still being tracked.</p>

@@ -208,31 +208,92 @@
     display: flex;
     align-items: flex-end;
     justify-content: center;
-    gap: clamp(2px, 2vw, 12px);
-    width: 80%;
-    height: 68px;
+    width: 90%;
+    height: 48px;
     pointer-events: none;
     transform: translate(-50%, 50%);
     transition: bottom .65s cubic-bezier(.34, 1.56, .64, 1);
 }
 
-.youth-dashboard-v3 .yq-group-frog-friend {
-    display: inline-block;
-    font-size: clamp(2rem, 7vw, 2.8rem);
-    line-height: 1;
-    filter: drop-shadow(0 5px 4px rgba(0, 0, 0, .35));
+.youth-dashboard-v3 .yq-group-squad-stack {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-bottom: 2px;
 }
 
-.youth-dashboard-v3 .yq-group-frog-squad.is-jumping .friend-one {
+.youth-dashboard-v3 .yq-group-squad-stack::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    z-index: 0;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--accent, #2e9b69);
+    box-shadow: 0 3px 6px rgba(20, 28, 60, .22);
+    transform: translateX(-50%) rotate(45deg);
+}
+
+.youth-dashboard-v3 .yq-group-squad-member {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    place-items: center;
+    overflow: hidden;
+    border: 2.5px solid #fff;
+    border-radius: 50%;
+    background: #eaf5e7;
+    box-shadow: 0 0 0 2px var(--accent, #2e9b69), 0 4px 8px rgba(20, 28, 60, .28);
+}
+
+.youth-dashboard-v3 .yq-group-squad-member+.yq-group-squad-member {
+    margin-left: -9px;
+}
+
+.youth-dashboard-v3 .yq-group-squad-member img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.youth-dashboard-v3 .yq-group-squad-fallback {
+    color: var(--accent, #2e9b69);
+}
+
+.youth-dashboard-v3 .yq-group-squad-more {
+    padding: 0;
+    color: #fff;
+    background: var(--accent, #2e9b69);
+    font-size: .68rem;
+    font-weight: 900;
+    letter-spacing: -.02em;
+}
+
+.youth-dashboard-v3 .yq-group-frog-squad.is-jumping .yq-group-squad-member:nth-child(1) {
     animation: yq-group-squad-leap .72s ease 0s;
 }
 
-.youth-dashboard-v3 .yq-group-frog-squad.is-jumping .friend-two {
-    animation: yq-group-squad-leap .72s ease .09s;
+.youth-dashboard-v3 .yq-group-frog-squad.is-jumping .yq-group-squad-member:nth-child(2) {
+    animation: yq-group-squad-leap .72s ease .07s;
 }
 
-.youth-dashboard-v3 .yq-group-frog-squad.is-jumping .friend-three {
-    animation: yq-group-squad-leap .72s ease .18s;
+.youth-dashboard-v3 .yq-group-frog-squad.is-jumping .yq-group-squad-member:nth-child(3) {
+    animation: yq-group-squad-leap .72s ease .14s;
+}
+
+.youth-dashboard-v3 .yq-group-frog-squad.is-jumping .yq-group-squad-member:nth-child(4) {
+    animation: yq-group-squad-leap .72s ease .21s;
+}
+
+.youth-dashboard-v3 .yq-group-frog-squad.is-jumping .yq-group-squad-member:nth-child(5) {
+    animation: yq-group-squad-leap .72s ease .28s;
 }
 
 .youth-dashboard-v3 .yq-group-frog-recenter {
@@ -288,9 +349,37 @@
 }
 
 .youth-dashboard-v3 .yq-group-frog-empty-squad {
+    display: flex;
     flex: 0 0 auto;
-    font-size: 1.7rem;
+    align-items: center;
     white-space: nowrap;
+}
+
+.youth-dashboard-v3 .yq-group-frog-empty-squad>span {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    place-items: center;
+    overflow: hidden;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: #eaf5e7;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #2e9b69) 58%, #fff), 0 3px 8px rgba(20, 28, 60, .15);
+}
+
+.youth-dashboard-v3 .yq-group-frog-empty-squad>span+span {
+    margin-left: -8px;
+}
+
+.youth-dashboard-v3 .yq-group-frog-empty-squad>span:only-child {
+    color: var(--accent, #2e9b69);
+}
+
+.youth-dashboard-v3 .yq-group-frog-empty-squad img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 
 .youth-dashboard-v3 .yq-group-frog-empty p {
@@ -321,6 +410,11 @@
         height: 370px;
     }
 
+    .youth-dashboard-v3 .yq-group-squad-member {
+        width: 30px;
+        height: 30px;
+    }
+
     .youth-dashboard-v3 .yq-group-frog-gate {
         left: 4%;
         width: 92%;
@@ -348,7 +442,7 @@
         transition: none;
     }
 
-    .youth-dashboard-v3 .yq-group-frog-squad.is-jumping .yq-group-frog-friend {
+    .youth-dashboard-v3 .yq-group-frog-squad.is-jumping .yq-group-squad-member {
         animation: none;
     }
 

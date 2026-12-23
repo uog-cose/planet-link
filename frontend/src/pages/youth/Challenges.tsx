@@ -85,12 +85,6 @@ export function Challenges() {
       ),
     [visibleItems],
   );
-  const recommended = useMemo(
-    () =>
-      visibleItems.find((c) => c.status === "live") ||
-      visibleItems.find((c) => c.status === "upcoming"),
-    [visibleItems],
-  );
   return (
     <div className="page games-page">
       <div className="page-title">
@@ -104,7 +98,7 @@ export function Challenges() {
         <Gamepad2 size={34} />
       </div>
       <Card className="games-toolbar">
-        <div className="games-search">
+        <label className="games-search">
           <Search size={17} />
           <input
             value={query}
@@ -112,7 +106,7 @@ export function Challenges() {
             placeholder="Search games…"
             aria-label="Search games"
           />
-        </div>
+        </label>
         <div className="games-filters" role="group" aria-label="Filter games">
           {["all", "live", "upcoming", "completed"].map((k) => (
             <button
@@ -127,31 +121,6 @@ export function Challenges() {
           ))}
         </div>
       </Card>
-      {recommended && (
-        <Card className="recommended-game-card">
-          <div>
-            <span className="eyebrow">RECOMMENDED FOR YOU</span>
-            <h3>{recommended.title}</h3>
-            <p>
-              {recommended.description || "A great next step in your quest."}
-            </p>
-          </div>
-          {recommended.status === "live" ? (
-            <Link
-              className="button primary"
-              to={
-                recommended.kind === "drawing"
-                  ? `/drawings?assignmentId=${recommended.assignmentId}`
-                  : `/games/${recommended.assignmentId}`
-              }
-            >
-              Continue <Play size={17} />
-            </Link>
-          ) : (
-            <Pill icon={Clock}>Coming up</Pill>
-          )}
-        </Card>
-      )}
       <div className="games-list-meta">
         <span>
           {filtered.length} of {visibleItems.length} games
@@ -160,83 +129,102 @@ export function Challenges() {
       </div>
       {filtered.length ? (
         <div className="challenge-list">
-          {filtered.map((c) => (
-            <Card key={c.id} className={`challenge-row lifecycle-${c.status}`}>
-              <div className="challenge-icon">
-                {c.gameConfig?.art ? (
-                  <img src={c.gameConfig.art} alt="" />
-                ) : (
-                  <QuestArt
-                    kind={
-                      c.kind === "drawing"
-                        ? "drawing"
-                        : c.gameType === "reaction"
-                          ? "reaction"
-                          : c.gameType === "sequence"
-                            ? "sequence"
-                            : c.gameType === "visual_memory"
-                              ? "visual"
-                              : c.gameType === "typing"
-                                ? "typing"
-                                : "games"
-                    }
-                    alt=""
-                  />
-                )}
-              </div>
-              <div className="grow">
-                <div className="upcoming-meta">
-                  <Pill>{c.status}</Pill>
-                  {c.status === "upcoming" ? (
-                    <Countdown until={c.startAt} />
-                  ) : c.status === "live" ? (
-                    <Countdown until={c.endAt} />
-                  ) : null}
-                </div>
-                <h3>{c.title}</h3>
-                <p>{c.description}</p>
-                <div className="upcoming-meta">
-                  <Pill>{c.gameType || c.shape || "challenge"}</Pill>
-                  {c.kind === "drawing" && (
-                    <Pill>
-                      {c.attemptsRemaining}/{c.retries} attempts
-                    </Pill>
-                  )}
-                  {c.endAt && c.status !== "completed" && (
-                    <small>Until {new Date(c.endAt).toLocaleString()}</small>
+          {filtered.map((c) => {
+            const typeLabel = String(
+              c.gameType || c.shape || "challenge",
+            ).replace(/_/g, " ");
+            return (
+              <Card
+                key={c.id}
+                className={`challenge-row game-card lifecycle-${c.status}`}
+              >
+                <div className="game-card-art">
+                  {c.gameConfig?.art ? (
+                    <img src={c.gameConfig.art} alt="" loading="lazy" />
+                  ) : (
+                    <QuestArt
+                      kind={
+                        c.kind === "drawing"
+                          ? "drawing"
+                          : c.gameType === "reaction"
+                            ? "reaction"
+                            : c.gameType === "sequence"
+                              ? "sequence"
+                              : c.gameType === "visual_memory"
+                                ? "visual"
+                                : c.gameType === "typing"
+                                  ? "typing"
+                                  : "games"
+                      }
+                      alt=""
+                    />
                   )}
                 </div>
-              </div>
-              <div className="challenge-action">
-                {c.status === "live" && c.kind === "drawing" ? (
-                  <Link
-                    className="button secondary"
-                    to={`/drawings?assignmentId=${c.assignmentId}`}
-                  >
-                    <Play size={18} />
-                    Play
-                  </Link>
-                ) : c.status === "live" && c.gameType ? (
-                  <Link
-                    className="button secondary"
-                    to={`/games/${c.assignmentId}`}
-                  >
-                    <Play size={18} />
-                    Play
-                  </Link>
-                ) : c.status === "completed" ? (
-                  <Pill icon={CheckCircle2}>Completed</Pill>
-                ) : c.status === "upcoming" ? (
-                  <Pill icon={Clock}>Coming up</Pill>
-                ) : (
-                  <Pill icon={LockKeyhole}>Unavailable</Pill>
-                )}
-              </div>
-            </Card>
-          ))}
+                <div className="game-card-body">
+                  <div className="game-card-tags">
+                    <Pill>{typeLabel}</Pill>
+                    {c.status === "upcoming" ? (
+                      <Countdown until={c.startAt} />
+                    ) : c.status === "live" ? (
+                      <Countdown until={c.endAt} />
+                    ) : null}
+                  </div>
+                  <h3>{c.title}</h3>
+                  {c.description && <p>{c.description}</p>}
+                  <div className="game-card-footer">
+                    <div className="game-card-info">
+                      {c.kind === "drawing" &&
+                        c.status !== "completed" && (
+                          <span>
+                            {c.attemptsRemaining}/{c.retries} attempts left
+                          </span>
+                        )}
+                      {c.endAt && c.status !== "completed" && (
+                        <span>
+                          Ends{" "}
+                          {new Date(c.endAt).toLocaleDateString(undefined, {
+                            month: "short",
+                            day: "numeric",
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    <div className="challenge-action">
+                      {c.status === "live" && c.kind === "drawing" ? (
+                        <Link
+                          className="button primary"
+                          to={`/drawings?assignmentId=${c.assignmentId}`}
+                        >
+                          <Play size={17} />
+                          Play
+                        </Link>
+                      ) : c.status === "live" && c.gameType ? (
+                        <Link
+                          className="button primary"
+                          to={`/games/${c.assignmentId}`}
+                        >
+                          <Play size={17} />
+                          Play
+                        </Link>
+                      ) : c.status === "completed" ? (
+                        <Pill icon={CheckCircle2}>Completed</Pill>
+                      ) : c.status === "upcoming" ? (
+                        <Pill icon={Clock}>Coming up</Pill>
+                      ) : (
+                        <Pill icon={LockKeyhole}>Unavailable</Pill>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
         </div>
       ) : (
         <Card className="null-card games-empty">
+          <span className="games-empty-icon" aria-hidden="true">
+            <Gamepad2 size={22} />
+          </span>
           <div>
             <strong>
               {visibleItems.length

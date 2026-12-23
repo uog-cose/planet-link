@@ -80,12 +80,11 @@ class Command(BaseCommand):
   # A six-step sequence-memory game is assigned to the demo young person by default.
   sequence,_=Challenge.objects.get_or_create(title='Sequence Memory — 6 steps',programme=prog,defaults={'kind':'sequence','description':'Watch the six-step sequence, then repeat it in the correct order.','xp_reward':100,'start_at':timezone.now()-timedelta(minutes=1),'end_at':timezone.now()+timedelta(days=365),'shape':'circle','score_ranges':[{'min':6,'xp':100},{'min':4,'xp':60},{'min':2,'xp':30},{'min':1,'xp':10}],'game_config':{'difficulty':6,'scoring':[{'min':6,'xp':100},{'min':4,'xp':60},{'min':2,'xp':30},{'min':1,'xp':10}]}})
   sequence.kind='sequence'; sequence.game_config={**(sequence.game_config or {}),'difficulty':6,'scoring':[{'min':6,'xp':100},{'min':4,'xp':60},{'min':2,'xp':30},{'min':1,'xp':10}]}; sequence.save(update_fields=['kind','game_config'])
-  GameAssignment.objects.filter(
+  GameAssignment.objects.get_or_create(
    game=sequence,
    target_profile=alex_profile,
    active=True,
-  ).get_or_create(
-   defaults={'assigned_by':worker_user}
+   defaults={'assigned_by': worker_user},
   )
   Notification.objects.get_or_create(profile=Profile.objects.get(user__username='alex'),title='New challenge unlocked',defaults={'body':'Capture the Moment is ready when you are.','kind':'challenge'})
   self.stdout.write(self.style.SUCCESS('Demo data seeded.'))

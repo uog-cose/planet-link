@@ -23,7 +23,10 @@ import { Card, Pill } from "../../components/ui";
 import { Loading } from "../../components/feedback/Loading";
 import { PointsQrCard } from "../../components/points/PointsQrCard";
 import { FrogMilestoneTrack } from "../../components/FrogMilestoneTrack";
-import { GroupFrogMilestoneTrack } from "../../components/GroupFrogMilestoneTrack";
+import {
+  GroupFrogMilestoneTrack,
+  GroupMemberAvatar,
+} from "../../components/GroupFrogMilestoneTrack";
 import { EventMap } from "../../components/EventMap";
 import { AttendanceAdventure } from "../../components/attendance/AttendanceAdventure";
 import { SkillTree } from "../../components/SkillTree";
@@ -256,6 +259,7 @@ export function YouthDashboard() {
         (a: any, b: any) => Number(a.xp || 0) - Number(b.xp || 0),
       )
     : [];
+  const teamMembers = Array.isArray(team?.members) ? team.members : [];
 
   return (
     <div
@@ -330,8 +334,7 @@ export function YouthDashboard() {
                 alt=""
               />
             )}
-            <span className="yq-kid-spark yq-kid-spark-one">
-            </span>
+            <span className="yq-kid-spark yq-kid-spark-one"></span>
             {/* <span className="yq-kid-spark yq-kid-spark-two">
               <Star size={18} />
             </span> */}
@@ -342,16 +345,37 @@ export function YouthDashboard() {
           <FrogMilestoneTrack
             currentXp={Number(data.profile?.currentXp ?? 0)}
             awards={Array.isArray(data.awards) ? data.awards : []}
+            avatar={data.profile?.avatar}
+            avatarImageUrl={data.profile?.avatarImageUrl}
+            playerName={firstName}
           />
           <article className="yq-kid-score-card yq-kid-score-team">
             <div className="yq-kid-score-top">
-              <span className="yq-kid-score-icon yq-kid-score-trophy">
-                <img src="/quest-media/themes/rewards/trophy.png" alt="" />
+              <span
+                className="yq-kid-score-icon yq-group-heading-icon"
+                aria-hidden="true"
+              >
+                {teamMembers.length > 0 ? (
+                  teamMembers
+                    .slice(0, 2)
+                    .map((member: any, index: number) => (
+                      <GroupMemberAvatar
+                        key={
+                          member.id ?? `${member.gamertag || "member"}-${index}`
+                        }
+                        member={member}
+                      />
+                    ))
+                ) : (
+                  <Users size={19} />
+                )}
               </span>
               <span className="yq-kid-chip">{team?.name || "Your team"}</span>
             </div>
             <strong className="yq-kid-big-number">
-              {teamAverageXp.toLocaleString(undefined, { maximumFractionDigits: 1 })}
+              {teamAverageXp.toLocaleString(undefined, {
+                maximumFractionDigits: 1,
+              })}
             </strong>
             {/* <p className="yq-kid-team-total">
               {teamXp.toLocaleString()} total group XP · {team?.eligibleMembers ?? 0} eligible players
@@ -384,6 +408,7 @@ export function YouthDashboard() {
               groupName={String(team?.name || "Your team")}
               currentXp={teamXp}
               milestones={teamMilestones}
+              members={teamMembers}
             />
           </article>
         </section>
@@ -444,13 +469,42 @@ export function YouthDashboard() {
             )}
           </article>
 
-          <AttendanceAdventure
+          {/* <AttendanceAdventure
             assignedDays={data.onsiteAttendanceStreak?.assignedDays}
             last7={data.attendanceStats?.last7}
             attendanceHistory={data.activityTabs?.attendance || []}
             currentStreak={data.onsiteAttendanceStreak?.current ?? data.profile?.streak ?? 0}
             currentMultiplier={data.onsiteAttendanceStreak?.currentMultiplier ?? 1}
+            nextMilestone={data.onsiteAttendanceStreak?.nextMilestone ?? null}
+            milestoneWithinDays={data.onsiteAttendanceStreak?.milestoneWithinDays ?? null}
+            baseXp={data.onsiteAttendanceStreak?.baseXp ?? 0}
+            rules={data.onsiteAttendanceStreak?.rules}
             todayAttended={Boolean(data.onsiteAttendanceStreak?.hasAttendedToday)}
+          /> */}
+          <AttendanceAdventure
+            assignedDays={data.onsiteAttendanceStreak?.assignedDays}
+            last7={data.attendanceStats?.last7}
+            attendanceHistory={
+              data.attendanceHistory || data.activityTabs?.attendance || []
+            }
+            currentStreak={
+              data.onsiteAttendanceStreak?.current ?? data.profile?.streak ?? 0
+            }
+            currentMultiplier={
+              data.onsiteAttendanceStreak?.currentMultiplier ?? 1
+            }
+            nextMilestone={data.onsiteAttendanceStreak?.nextMilestone ?? null}
+            milestoneWithinDays={
+              data.onsiteAttendanceStreak?.milestoneWithinDays ?? null
+            }
+            baseXp={data.onsiteAttendanceStreak?.baseXp ?? 0}
+            rules={data.onsiteAttendanceStreak?.rules}
+            todayAttended={Boolean(
+              data.onsiteAttendanceStreak?.hasAttendedToday,
+            )}
+            assignedRewards={data.rewardCards ?? []}
+            avatar={data.profile?.avatar}
+            avatarImageUrl={data.profile?.avatarImageUrl}
           />
         </section>
 

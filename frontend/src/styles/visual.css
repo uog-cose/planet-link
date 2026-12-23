@@ -5938,18 +5938,39 @@ textarea:focus-visible {
 }
 
 .youth-dashboard-v3 .yq-kid-score-icon {
-  width: 88px;
-  height: 62px;
-  border-radius: 0;
-  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  overflow: hidden;
+  border: 2px solid color-mix(in srgb, var(--success, #2e9b69) 58%, #fff);
+  border-radius: 50%;
+  background: #eaf5e7;
   color: var(--accent, #2e9b69);
+  box-shadow: 0 2px 6px rgba(20, 28, 60, .12);
 }
 
 .youth-dashboard-v3 .yq-kid-score-icon img {
   display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 1px 3px rgba(20, 28, 60, .18);
+}
+
+.youth-dashboard-v3 .yq-kid-score-icon img:only-child {
+  width: 28px;
+  height: 28px;
+  border-width: 0;
+  box-shadow: none;
+}
+
+.youth-dashboard-v3 .yq-kid-score-icon img+img {
+  margin-left: -7px;
 }
 
 .youth-dashboard-v3 .yq-kid-chip {
@@ -6063,8 +6084,8 @@ textarea:focus-visible {
   }
 
   .youth-dashboard-v3 .yq-kid-score-icon {
-    width: 66px;
-    height: 66px;
+    width: 42px;
+    height: 42px;
   }
 }
 /* Period controls for the size-normalised group leaderboard. */
@@ -6114,4 +6135,201 @@ textarea:focus-visible {
   background: var(--muted);
   opacity: .65;
   filter: grayscale(1);
+}
+
+
+/* Youth dashboard hero: compact, themed greeting banner with clear hierarchy. */
+.youth-page.youth-dashboard-v3 .yq-kid-hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+  min-height: 0;
+  padding: 20px 24px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--accent) 46%, #0d2a1f);
+  border-radius: 22px;
+  color: #fff;
+  background:
+    radial-gradient(120% 160% at 100% 0%, rgba(255, 255, 255, .13), transparent 46%),
+    linear-gradient(125deg,
+      color-mix(in srgb, var(--accent) 88%, #102b20),
+      color-mix(in srgb, var(--accent) 72%, #244d38));
+  box-shadow: 0 10px 26px color-mix(in srgb, #102b20 16%, transparent);
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero::before,
+.youth-page.youth-dashboard-v3 .yq-kid-hero::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero::before {
+  width: 230px;
+  height: 230px;
+  right: 11%;
+  top: -160px;
+  background: rgba(255, 255, 255, .07);
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero::after {
+  width: 170px;
+  height: 170px;
+  right: 27%;
+  bottom: -118px;
+  background: rgba(255, 255, 255, .06);
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero-copy {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  max-width: 640px;
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero h1 {
+  margin: 0 0 4px;
+  color: #fff;
+  font-size: clamp(1.6rem, 2.7vw, 2.25rem);
+  line-height: 1.05;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero p {
+  margin: 0;
+  color: rgba(255, 255, 255, .86);
+  font-size: clamp(.88rem, 1.2vw, .98rem);
+  line-height: 1.35;
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero .yq-kid-button {
+  min-height: 40px;
+  padding: 8px 14px;
+  gap: 7px;
+  border-radius: 12px;
+  font-size: .84rem;
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero .yq-kid-button-main {
+  color: color-mix(in srgb, var(--accent) 74%, #102b20);
+  background: color-mix(in srgb, var(--surface, #fff) 94%, #fff);
+  box-shadow: 0 4px 12px rgba(8, 25, 18, .18);
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero .yq-kid-button-main:hover {
+  background: #fff;
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero .yq-kid-button-light {
+  color: #fff;
+  background: rgba(255, 255, 255, .12);
+  border: 1px solid rgba(255, 255, 255, .32);
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero-art {
+  position: relative;
+  flex: none;
+  width: 116px;
+  height: 116px;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, .26);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, .12);
+  box-shadow: 0 10px 22px rgba(8, 25, 18, .22);
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero-art img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  object-fit: cover;
+  object-position: 50% 36%;
+  filter: none;
+  opacity: 1;
+  mix-blend-mode: normal;
+}
+
+.youth-page.youth-dashboard-v3 .yq-kid-hero .yq-kid-spark {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .youth-page.youth-dashboard-v3 .yq-kid-hero {
+    gap: 16px;
+    padding: 18px 20px;
+  }
+
+  .youth-page.youth-dashboard-v3 .yq-kid-hero-art {
+    width: 96px;
+    height: 96px;
+    border-radius: 17px;
+  }
+}
+
+@media (max-width: 640px) {
+  .youth-page.youth-dashboard-v3 .yq-kid-hero {
+    gap: 12px;
+    padding: 15px 16px;
+    border-radius: 18px;
+  }
+
+  .youth-page.youth-dashboard-v3 .yq-kid-hero h1 {
+    font-size: 1.5rem;
+  }
+
+  .youth-page.youth-dashboard-v3 .yq-kid-hero-actions {
+    margin-top: 10px;
+  }
+
+  .youth-page.youth-dashboard-v3 .yq-kid-hero .yq-kid-button {
+    min-height: 38px;
+    padding: 7px 11px;
+    font-size: .8rem;
+  }
+
+  .youth-page.youth-dashboard-v3 .yq-kid-hero-art {
+    width: 74px;
+    height: 74px;
+    border-radius: 14px;
+  }
+}
+
+@media (max-width: 380px) {
+  .youth-page.youth-dashboard-v3 .yq-kid-hero h1 {
+    font-size: 1.35rem;
+  }
+
+  .youth-page.youth-dashboard-v3 .yq-kid-hero-art {
+    display: grid;
+    width: 56px;
+    height: 56px;
+    border-radius: 12px;
+  }
+
+  .youth-page.youth-dashboard-v3 .yq-kid-hero-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .youth-page.youth-dashboard-v3 .yq-kid-hero .yq-kid-button {
+    width: 100%;
+  }
 }

@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
 import {
   Bell,
   CheckCircle2,
@@ -28,6 +29,7 @@ export function NotificationBell({
 }: {
   label?: string;
 }) {
+  const navigate = useNavigate();
   const [count, setCount] = useState(0),
     [open, setOpen] = useState(false),
     [closing, setClosing] = useState(false),
@@ -90,6 +92,13 @@ export function NotificationBell({
       window.removeEventListener("yq-notifications-read", onRead);
     };
   }, [open]);
+  const openNotice = (notice: Notice) => {
+    if (notice.clearing) return;
+    const target = String(notice.url || "/notifications").trim() || "/notifications";
+    setOpen(false);
+    setClosing(false);
+    navigate(target);
+  };
   const openPanel = () => {
     setClosing(false);
     setOpen(true);
@@ -203,14 +212,21 @@ export function NotificationBell({
                       className={`notification-panel-item ${x.read ? "" : "unread"} ${x.clearing ? "clearing" : ""}`}
                       key={x.id}
                     >
-                      <span className="notification-panel-icon">
-                        {icon(x.kind)}
-                      </span>
-                      <div className="notification-panel-copy">
-                        <strong>{x.title}</strong>
-                        <span>{x.body}</span>
-                        <small>{new Date(x.created_at).toLocaleString()}</small>
-                      </div>
+                      <button
+                        type="button"
+                        className="notification-panel-main"
+                        onClick={() => openNotice(x)}
+                        aria-label={`Open notification: ${x.title}`}
+                      >
+                        <span className="notification-panel-icon">
+                          {icon(x.kind)}
+                        </span>
+                        <span className="notification-panel-copy">
+                          <strong>{x.title}</strong>
+                          <span>{x.body}</span>
+                          <small>{new Date(x.created_at).toLocaleString()}</small>
+                        </span>
+                      </button>
                       <Pill>{x.kind}</Pill>
                       <button
                         type="button"

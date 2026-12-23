@@ -828,14 +828,47 @@ textarea:focus {
 
 .notification-panel-item {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 10px;
   align-items: start;
   padding: 13px;
   border: 1px solid var(--border);
   border-radius: 16px;
   background: color-mix(in srgb, var(--tile2) 32%, var(--surface));
-  transition: opacity .16s, transform .16s
+  transition: opacity .16s, transform .16s, border-color .16s, background .16s
+}
+
+.notification-panel-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.notification-panel-main:hover {
+  background: transparent;
+}
+
+.notification-panel-main:hover .notification-panel-copy strong {
+}
+
+.notification-panel-main:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 4px;
+}
+
+.notification-panel-item:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
 }
 
 .notification-panel-item.unread {

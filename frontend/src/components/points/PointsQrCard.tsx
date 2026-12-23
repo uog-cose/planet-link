@@ -121,9 +121,6 @@ export function PointsQrCard({
                 >
                   <RefreshCw size={16} /> Refresh QR
                 </button>
-                <span className="muted qr-security-note">
-                  Refresh only when you want to invalidate the previous QR.
-                </span>
               </div>
             </div>
           </div>,
