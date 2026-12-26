@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+  type ComponentType,
+  type LazyExoticComponent,
+} from "react";
 import {
   Link,
   Navigate,
@@ -33,52 +41,159 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { User } from "../../types";
-import { ChangePassword } from "../../pages/auth/ChangePassword";
-import { YouthDashboard } from "../../pages/youth/Dashboard";
-import { Challenges } from "../../pages/youth/Challenges";
-import { BenchmarkGame } from "../../pages/youth/BenchmarkGame";
-import { Skills } from "../../pages/youth/Skills";
-import { Rewards } from "../../pages/youth/Rewards";
-import { Drawings } from "../../pages/youth/Drawings";
-import { Worker } from "../../pages/worker/Worker";
-import { Attendance } from "../../pages/worker/Attendance";
-import { Groups } from "../../pages/worker/Groups";
-import { Admin } from "../../pages/admin/Admin";
-import { Guide } from "../../pages/Guide";
-import { Privacy } from "../../pages/Privacy";
-import { Cookies } from "../../pages/Cookies";
-import { ControlSurfaces } from "../../pages/admin/ControlSurfaces";
-import { AdminStats } from "../../pages/admin/AdminStats";
-import { AdminConfig } from "../../pages/admin/AdminConfig";
-import { ThemeEditor } from "../../pages/admin/ThemeEditor";
-import { Participants } from "../../pages/worker/Participants";
-import { PointsApproval } from "../../pages/worker/PointsApproval";
-import { PasswordResetQr } from "../../pages/admin/PasswordResetQr";
-import { AttendanceCheckIn } from "../../pages/youth/AttendanceCheckIn";
 import { ErrorPage } from "../feedback/ErrorPage";
-import { GameEditor } from "../../pages/admin/GameEditor";
-import { Accounts } from "../../pages/staff/Accounts";
-import { RewardsConfig } from "../../pages/staff/RewardsConfig";
-import { SkillsConfig } from "../../pages/staff/SkillsConfig";
-import { Notifications } from "../../pages/Notifications";
+import { Loading } from "../feedback/Loading";
 import { NotificationBell } from "../NotificationBell";
 import { OfflineBanner } from "../OfflineBanner";
 import { PwaInstallPrompt } from "../PwaInstallPrompt";
-import { NotificationSettings } from "../../pages/NotificationSettings";
-import { NotificationSounds } from "../../pages/admin/NotificationSounds";
-import { MapEvent } from "../../pages/admin/MapEvent";
-import { Activity } from "../../pages/youth/Activity";
-import { Explorer } from "../../pages/youth/Explorer";
-import { PointsQr } from "../../pages/youth/PointsQr";
-import { ProgrammeInstances } from "../../pages/admin/ProgrammeInstances";
-import { PeopleGroups } from "../../pages/admin/PeopleGroups";
 import { celebrateAward } from "../AwardCelebration";
 import type { AwardDetail } from "../AwardCelebration";
 import { PhoneNotificationPrompt } from "../PhoneNotificationPrompt";
-import { avatarAsset } from "../QuestArt";
 import { MilestoneAvatar } from "../MilestoneAvatar";
 import { applyTheme } from "../../theme";
 import { CommandPalette } from "../CommandPalette";
+import { notificationTargetUrl } from "../../utils/notificationUrl";
+import { useDashboardData } from "../../hooks/useDashboardData";
+import { onIdle } from "../../utils/idle";
+
+const pageLoaders = {
+  ChangePassword: () => import("../../pages/auth/ChangePassword"),
+  YouthDashboard: () => import("../../pages/youth/Dashboard"),
+  Challenges: () => import("../../pages/youth/Challenges"),
+  BenchmarkGame: () => import("../../pages/youth/BenchmarkGame"),
+  Skills: () => import("../../pages/youth/Skills"),
+  Rewards: () => import("../../pages/youth/Rewards"),
+  Drawings: () => import("../../pages/youth/Drawings"),
+  Worker: () => import("../../pages/worker/Worker"),
+  Attendance: () => import("../../pages/worker/Attendance"),
+  Groups: () => import("../../pages/worker/Groups"),
+  Admin: () => import("../../pages/admin/Admin"),
+  Guide: () => import("../../pages/Guide"),
+  Privacy: () => import("../../pages/Privacy"),
+  Cookies: () => import("../../pages/Cookies"),
+  ControlSurfaces: () => import("../../pages/admin/ControlSurfaces"),
+  AdminStats: () => import("../../pages/admin/AdminStats"),
+  AdminConfig: () => import("../../pages/admin/AdminConfig"),
+  ThemeEditor: () => import("../../pages/admin/ThemeEditor"),
+  PointsApproval: () => import("../../pages/worker/PointsApproval"),
+  PasswordResetQr: () => import("../../pages/admin/PasswordResetQr"),
+  GameEditor: () => import("../../pages/admin/GameEditor"),
+  Accounts: () => import("../../pages/staff/Accounts"),
+  RewardsConfig: () => import("../../pages/staff/RewardsConfig"),
+  SkillsConfig: () => import("../../pages/staff/SkillsConfig"),
+  Notifications: () => import("../../pages/Notifications"),
+  NotificationSettings: () => import("../../pages/NotificationSettings"),
+  NotificationSounds: () => import("../../pages/admin/NotificationSounds"),
+  MapEvent: () => import("../../pages/admin/MapEvent"),
+  Activity: () => import("../../pages/youth/Activity"),
+  Explorer: () => import("../../pages/youth/Explorer"),
+  PointsQr: () => import("../../pages/youth/PointsQr"),
+  ProgrammeInstances: () => import("../../pages/admin/ProgrammeInstances"),
+  PeopleGroups: () => import("../../pages/admin/PeopleGroups"),
+} as const;
+
+function lazyPage<K extends keyof typeof pageLoaders>(
+  name: K,
+): LazyExoticComponent<ComponentType<any>> {
+  return lazy(async () => {
+    const module = await pageLoaders[name]();
+    return {
+      default: (module as Record<string, any>)[name] as ComponentType<any>,
+    };
+  });
+}
+
+const ChangePassword = lazyPage("ChangePassword");
+const YouthDashboard = lazyPage("YouthDashboard");
+const Challenges = lazyPage("Challenges");
+const BenchmarkGame = lazyPage("BenchmarkGame");
+const Skills = lazyPage("Skills");
+const Rewards = lazyPage("Rewards");
+const Drawings = lazyPage("Drawings");
+const Worker = lazyPage("Worker");
+const Attendance = lazyPage("Attendance");
+const Groups = lazyPage("Groups");
+const Admin = lazyPage("Admin");
+const Guide = lazyPage("Guide");
+const Privacy = lazyPage("Privacy");
+const Cookies = lazyPage("Cookies");
+const ControlSurfaces = lazyPage("ControlSurfaces");
+const AdminStats = lazyPage("AdminStats");
+const AdminConfig = lazyPage("AdminConfig");
+const ThemeEditor = lazyPage("ThemeEditor");
+const PointsApproval = lazyPage("PointsApproval");
+const PasswordResetQr = lazyPage("PasswordResetQr");
+const GameEditor = lazyPage("GameEditor");
+const Accounts = lazyPage("Accounts");
+const RewardsConfig = lazyPage("RewardsConfig");
+const SkillsConfig = lazyPage("SkillsConfig");
+const Notifications = lazyPage("Notifications");
+const NotificationSettings = lazyPage("NotificationSettings");
+const NotificationSounds = lazyPage("NotificationSounds");
+const MapEvent = lazyPage("MapEvent");
+const Activity = lazyPage("Activity");
+const Explorer = lazyPage("Explorer");
+const PointsQr = lazyPage("PointsQr");
+const ProgrammeInstances = lazyPage("ProgrammeInstances");
+const PeopleGroups = lazyPage("PeopleGroups");
+
+function preloadPage<K extends keyof typeof pageLoaders>(name: K) {
+  void pageLoaders[name]().catch(() => {});
+}
+
+function preloadRoute(path: string, role: User["role"]) {
+  if (path === "/") {
+    preloadPage(
+      role === "youth"
+        ? "YouthDashboard"
+        : role === "worker"
+          ? "Worker"
+          : "Admin",
+    );
+    return;
+  }
+  if (path.startsWith("/games/")) return preloadPage("BenchmarkGame");
+  const routes: Record<string, keyof typeof pageLoaders> = {
+    "/games": "Challenges",
+    "/challenges": "Challenges",
+    "/rewards": "Rewards",
+    "/activity": "Activity",
+    "/points-qr": "PointsQr",
+    "/profile": "Explorer",
+    "/skills": "Skills",
+    "/drawings": "Drawings",
+    "/notifications": "Notifications",
+    "/notifications/settings": "NotificationSettings",
+    "/worker": "Worker",
+    "/worker/points": "PointsApproval",
+    "/worker/accounts": "Accounts",
+    "/worker/games": "GameEditor",
+    "/worker/scratch-cards": "RewardsConfig",
+    "/worker/skills": "SkillsConfig",
+    "/worker/map-event": "MapEvent",
+    "/groups": "Groups",
+    "/attendance": "Attendance",
+    "/admin": "Admin",
+    "/admin/stats": "AdminStats",
+    "/admin/instances": "ProgrammeInstances",
+    "/admin/people": "PeopleGroups",
+    "/admin/control-surfaces": "ControlSurfaces",
+    "/admin/config": "AdminConfig",
+    "/admin/theme": "ThemeEditor",
+    "/admin/games": "GameEditor",
+    "/admin/accounts": "Accounts",
+    "/admin/password-reset-qr": "PasswordResetQr",
+    "/admin/notification-sounds": "NotificationSounds",
+    "/admin/map-event": "MapEvent",
+    "/admin/scratch-cards": "RewardsConfig",
+    "/admin/skills": "SkillsConfig",
+    "/help": "Guide",
+    "/privacy": "Privacy",
+    "/cookies": "Cookies",
+  };
+  const page = routes[path];
+  if (page) preloadPage(page);
+}
 
 function notificationToAward(n: any): AwardDetail {
   const negative =
@@ -112,7 +227,7 @@ function notificationToAward(n: any): AwardDetail {
     body: n.body,
     kind,
     performance,
-    url: String(n.url || "/notifications").trim() || "/notifications",
+    url: notificationTargetUrl(n.url),
   };
 }
 
@@ -213,7 +328,6 @@ function YouthAwardWatcher({ role }: { role: string }) {
         reconcileInFlight = false;
       }
     };
-    void reconcile();
     let source: EventSource | null = null;
     let fallbackTimer: number | undefined;
     let fallbackDelay = 30000;
@@ -253,10 +367,18 @@ function YouthAwardWatcher({ role }: { role: string }) {
       };
     };
     // SSE replaces the 3-second client poll. A slow fallback reconciliation protects
-    // deployments where streaming is not supported by the proxy/server.
-    connect();
+    // deployments where streaming is not supported by the proxy/server. Start it
+    // after primary page content has loaded so it does not compete for the first paint.
+    const startLive = () => {
+      if (!alive) return;
+      void reconcile();
+      connect();
+    };
+    let cancelInitial = onIdle(startLive, 900);
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
+        cancelInitial();
+        cancelInitial = () => {};
         if (!source) connect();
         void reconcile();
       } else {
@@ -270,6 +392,7 @@ function YouthAwardWatcher({ role }: { role: string }) {
     }, 60000);
     return () => {
       alive = false;
+      cancelInitial();
       source?.close();
       if (fallbackTimer) window.clearTimeout(fallbackTimer);
       window.clearInterval(slowFallback);
@@ -290,20 +413,20 @@ function PushRegistration({ auth }: { auth: User }) {
     let alive = true;
     const sync = async () => {
       if (
+        !alive ||
         !("Notification" in window) ||
         !("serviceWorker" in navigator) ||
         !("PushManager" in window)
       )
         return;
+      if (
+        Notification.permission !== "granted" ||
+        localStorage.getItem("yq_notifications_opted_out") === "1"
+      )
+        return;
       try {
         const server = await api<any>("/settings/notifications/");
-        if (
-          !server.pushConfigured ||
-          !server.optIn ||
-          localStorage.getItem("yq_notifications_opted_out") === "1"
-        )
-          return;
-        if (Notification.permission !== "granted") return;
+        if (!server.pushConfigured || !server.optIn) return;
         const reg = await navigator.serviceWorker.ready;
         let sub = await reg.pushManager.getSubscription();
         if (!sub) {
@@ -327,15 +450,21 @@ function PushRegistration({ auth }: { auth: User }) {
         }
       } catch {}
     };
-    void sync();
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void sync();
+    let cancelInitial = onIdle(() => void sync(), 1500);
+    const syncNow = () => {
+      cancelInitial();
+      cancelInitial = () => {};
+      void sync();
     };
-    const onPageShow = () => void sync();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") syncNow();
+    };
+    const onPageShow = () => syncNow();
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       alive = false;
+      cancelInitial();
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibility);
     };
@@ -425,7 +554,8 @@ export function Shell({
 }) {
   const nav = useNavigate();
   const loc = useLocation();
-  const [youthProfile, setYouthProfile] = useState<any>(null);
+  const { data: youthData } = useDashboardData(auth?.role === "youth");
+  const youthProfile = auth?.role === "youth" ? youthData?.profile : null;
   const [programmeOptions, setProgrammeOptions] = useState<any[]>([]);
   const [selectedProgrammeId, setSelectedProgrammeId] = useState<number | "">("");
   useEffect(() => {
@@ -435,15 +565,14 @@ export function Shell({
         state: { from: loc.pathname + loc.search },
       });
   }, [auth, loc.pathname, nav]);
+  const themeEditorOpen = loc.pathname === "/admin/theme";
   useEffect(() => {
-    if (!auth) return;
+    if (!auth || themeEditorOpen) return;
     let alive = true;
     // Theme Studio owns its local preview. Everywhere else, keep the shell
     // synchronized with the persisted programme theme across users/devices.
-    if (loc.pathname === "/admin/theme")
-      return () => {
-        alive = false;
-      };
+    // Login/auth already apply the initial theme, so defer the first poll and
+    // avoid firing an extra request on every navigation.
     const syncSavedTheme = async () => {
       try {
         const x = await api<any>("/public/theme/");
@@ -453,15 +582,18 @@ export function Shell({
         // Retain the last known-good theme during temporary network failures.
       }
     };
-    void syncSavedTheme();
+    const initial = window.setTimeout(() => {
+      if (document.visibilityState !== "hidden") void syncSavedTheme();
+    }, 3000);
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "hidden") void syncSavedTheme();
-    }, 10000);
+    }, 30000);
     return () => {
       alive = false;
+      window.clearTimeout(initial);
       window.clearInterval(timer);
     };
-  }, [auth?.role, loc.pathname]);
+  }, [auth?.role, themeEditorOpen]);
   useEffect(() => {
     if (!auth || (auth.role !== "worker" && auth.role !== "admin" && auth.role !== "youth")) {
       setProgrammeOptions([]);
@@ -481,11 +613,23 @@ export function Shell({
           if (alive) setProgrammeOptions([]);
         });
     };
-    loadProgrammes();
-    window.addEventListener("yq-programme-memberships-changed", loadProgrammes);
+    let cancelInitial = onIdle(loadProgrammes, 1200);
+    const onProgrammesChanged = () => {
+      cancelInitial();
+      cancelInitial = () => {};
+      loadProgrammes();
+    };
+    window.addEventListener(
+      "yq-programme-memberships-changed",
+      onProgrammesChanged,
+    );
     return () => {
       alive = false;
-      window.removeEventListener("yq-programme-memberships-changed", loadProgrammes);
+      cancelInitial();
+      window.removeEventListener(
+        "yq-programme-memberships-changed",
+        onProgrammesChanged,
+      );
     };
   }, [auth?.role]);
   async function switchProgramme(programmeId: number) {
@@ -503,18 +647,6 @@ export function Shell({
       }));
     }
   }
-  useEffect(() => {
-    if (auth?.role !== "youth") return;
-    let alive = true;
-    api<any>("/dashboard/")
-      .then((x) => {
-        if (alive) setYouthProfile(x.profile || null);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [auth?.role]);
   if (!auth) return null;
   if (auth.mustChangePassword && loc.pathname !== "/change-password") {
     nav("/change-password", { replace: true });
@@ -544,6 +676,8 @@ export function Shell({
                       : ""
                   }
                   to={href}
+                  onMouseEnter={() => preloadRoute(href, auth.role)}
+                  onFocus={() => preloadRoute(href, auth.role)}
                 >
                   <Comp size={19} />
                   <span>{t(labelKey)}</span>
@@ -551,13 +685,22 @@ export function Shell({
               ))}
             </div>
             <div className="sidebar-nav-utility">
-              <Link className="mobile-nav-profile" to="/profile">
+              <Link
+                className="mobile-nav-profile"
+                to="/profile"
+                onMouseEnter={() => preloadRoute("/profile", auth.role)}
+                onFocus={() => preloadRoute("/profile", auth.role)}
+              >
                 <UserRound size={18} />
                 <span>Profile</span>
               </Link>
               <Link
                 className="mobile-nav-notification"
                 to="/notifications/settings"
+                onMouseEnter={() =>
+                  preloadRoute("/notifications/settings", auth.role)
+                }
+                onFocus={() => preloadRoute("/notifications/settings", auth.role)}
               >
                 <Bell size={18} />
                 <span>Notifications</span>
@@ -637,7 +780,14 @@ export function Shell({
               </Link>
             </div>
           </header>
-          <Routes>
+          <Suspense
+            fallback={
+              <div className="page route-loading">
+                <Loading />
+              </div>
+            }
+          >
+            <Routes>
             <Route path="/change-password" element={<ChangePassword />} />
             <Route path="/" element={<YouthDashboard />} />
             <Route path="/points-qr" element={<PointsQr />} />
@@ -658,7 +808,8 @@ export function Shell({
             />
             <Route path="/notifications" element={<Notifications />} />
             <Route path="*" element={<ErrorPage kind="404" homePath="/" />} />
-          </Routes>
+            </Routes>
+          </Suspense>
         </main>
       </div>
     );
@@ -695,6 +846,8 @@ export function Shell({
                   key={href}
                   className={loc.pathname === href ? "active" : ""}
                   to={href}
+                  onMouseEnter={() => preloadRoute(href, role)}
+                  onFocus={() => preloadRoute(href, role)}
                 >
                   <Comp size={19} />
                   <span>{t(labelKey as any)}</span>
@@ -795,7 +948,14 @@ export function Shell({
             <PwaInstallPrompt />
           </div>
         </header>
-        <Routes>
+        <Suspense
+          fallback={
+            <div className="page route-loading">
+              <Loading />
+            </div>
+          }
+        >
+          <Routes>
           <Route path="/change-password" element={<ChangePassword />} />
           <Route
             path="/"
@@ -862,7 +1022,8 @@ export function Shell({
             path="*"
             element={<ErrorPage kind="404" homePath={homePath} />}
           />
-        </Routes>
+          </Routes>
+        </Suspense>
       </main>
     </div>
   );

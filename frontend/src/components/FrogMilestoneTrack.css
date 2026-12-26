@@ -99,7 +99,7 @@
     width: 100%;
     height: 100%;
     overflow-y: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior-y: auto;
     scroll-behavior: smooth;
     scrollbar-color: #6a9e72 #d9efda;
     background: linear-gradient(90deg, #78c99a 0%, #78c99a 13%, #f6c95b 13%, #f6c95b 16%, #6e8794 16%, #6e8794 84%, #f6c95b 84%, #f6c95b 87%, #78c99a 87%, #78c99a 100%);

@@ -2485,7 +2485,7 @@ select {
 .benchmark-result {
     padding: 22px;
     border-radius: 20px;
-    background: linear-gradient(135deg, var(--tile1), var(--tile4));
+    background: color-mix(in srgb, var(--accent) 7%, var(--surface));
     border: 1px solid var(--border)
 }
 

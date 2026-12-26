@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { Trophy, X, TrendingDown } from "lucide-react";
 import { Pill } from "./ui";
 import { api } from "../api";
+import { notificationTargetUrl } from "../utils/notificationUrl";
+import { onIdle } from "../utils/idle";
 
 export type AwardDetail = {
   notificationId?: number;
@@ -73,7 +75,7 @@ function playMotivation(phrase: string) {
   const path = VOICE_FILES[phrase];
   if (path) playSound(path, 0.9);
 }
-export function AwardCelebration() {
+export function AwardCelebration({ enabled = true }: { enabled?: boolean }) {
   const [award, setAward] = useState<AwardDetail | null>(null);
   const [customSounds, setCustomSounds] = useState<Record<string, string[]>>(
     {},
@@ -175,18 +177,28 @@ export function AwardCelebration() {
     };
   }, [award]);
   useEffect(() => {
-    if (soundLoaded[0]) return;
-    api<any>("/notifications/sounds/")
-      .then((r) => {
-        const grouped: Record<string, string[]> = {};
-        (r.items || []).forEach((x: any) => {
-          (grouped[x.category] ||= []).push(x.url);
+    if (!enabled || soundLoaded[0]) return;
+    let alive = true;
+    const cancelInitial = onIdle(() => {
+      api<any>("/notifications/sounds/")
+        .then((r) => {
+          if (!alive) return;
+          const grouped: Record<string, string[]> = {};
+          (r.items || []).forEach((x: any) => {
+            (grouped[x.category] ||= []).push(x.url);
+          });
+          setCustomSounds(grouped);
+          setSoundLoaded(true);
+        })
+        .catch(() => {
+          if (alive) setSoundLoaded(true);
         });
-        setCustomSounds(grouped);
-        setSoundLoaded(true);
-      })
-      .catch(() => setSoundLoaded(true));
-  }, [soundLoaded[0]]);
+    }, 2500);
+    return () => {
+      alive = false;
+      cancelInitial();
+    };
+  }, [enabled, soundLoaded[0], setSoundLoaded]);
   useEffect(() => {
     if (!award) return;
     const id = window.setTimeout(() => {
@@ -212,7 +224,8 @@ export function AwardCelebration() {
     >
       <div
         onClick={() => {
-          if (award.url) window.location.assign(award.url);
+          const target = notificationTargetUrl(award.url);
+          if (target) window.location.assign(target);
         }}
         className={`award-celebration ${negative ? "award-negative" : ""}`}
         role="dialog"

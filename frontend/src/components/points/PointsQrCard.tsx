@@ -17,21 +17,9 @@ export function PointsQrCard({
   tier: string;
 }) {
   const [token, setToken] = useState("");
+  const [tokenBusy, setTokenBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const { show } = useToast();
-  useEffect(() => {
-    api<any>("/points/qr/", {
-      method: "POST",
-      body: JSON.stringify({ renew: false }),
-    })
-      .then((r) => setToken(r.token))
-      .catch((e) =>
-        show(
-          e instanceof Error ? e.message : "Unable to create your points QR.",
-          "error",
-        ),
-      );
-  }, [show]);
   useEffect(() => {
     if (!open) return;
     const previous = document.body.style.overflow;
@@ -40,6 +28,29 @@ export function PointsQrCard({
       document.body.style.overflow = previous;
     };
   }, [open]);
+  const openCard = async () => {
+    if (token) {
+      setOpen(true);
+      return;
+    }
+    if (tokenBusy) return;
+    setTokenBusy(true);
+    try {
+      const r = await api<any>("/points/qr/", {
+        method: "POST",
+        body: JSON.stringify({ renew: false }),
+      });
+      setToken(r.token);
+      setOpen(true);
+    } catch (e) {
+      show(
+        e instanceof Error ? e.message : "Unable to create your points QR.",
+        "error",
+      );
+    } finally {
+      setTokenBusy(false);
+    }
+  };
   const value = token
     ? appUrl(`/public/points?token=${encodeURIComponent(token)}`)
     : "";
@@ -49,8 +60,9 @@ export function PointsQrCard({
         <button
           type="button"
           className="points-qr-summary"
-          onClick={() => token && setOpen(true)}
-          disabled={!token}
+          onClick={() => void openCard()}
+          disabled={tokenBusy}
+          aria-busy={tokenBusy}
           aria-label="Open points QR"
         >
           <span className="qr-summary-icon">
@@ -60,7 +72,9 @@ export function PointsQrCard({
             <strong>{t("pointsQr")}</strong>
             <small>{t("pointsQrHint")}</small>
           </span>
-          <span className="qr-open-hint">Open</span>
+          <span className="qr-open-hint">
+            {tokenBusy ? "Opening…" : "Open"}
+          </span>
         </button>
       </Card>
       {open &&

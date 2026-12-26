@@ -1,25 +1,23 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Bell, Trash2 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, setClientAuthenticated } from "../../api";
+import {
+  updateDashboardData,
+  useDashboardData,
+} from "../../hooks/useDashboardData";
 import { AvatarPicker } from "../../components/AvatarPicker";
 import { Loading } from "../../components/feedback/Loading";
 
 export function Explorer() {
-  const [data, setData] = useState<any>(null);
+  const { data } = useDashboardData();
   const [removeOpen, setRemoveOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
   const nav = useNavigate();
 
-  useEffect(() => {
-    api<any>("/dashboard/")
-      .then(setData)
-      .catch(() => setData(null));
-  }, []);
-
-  if (!data) return <Loading />;
+  if (!data?.profile) return <Loading />;
 
   return (
     <>
@@ -105,8 +103,8 @@ export function Explorer() {
                 tier={data.profile.milestoneTier}
                 color={data.profile.milestoneColor}
                 onSaved={(r: any) =>
-                  setData((prev: any) =>
-                    prev
+                  updateDashboardData((prev: any) =>
+                    prev?.profile
                       ? {
                           ...prev,
                           profile: {

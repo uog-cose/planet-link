@@ -36,6 +36,25 @@ function isLoggedOutAllowed(path: string) {
   return LOGGED_OUT_ALLOWED_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
+const GET_CACHE_TTL_MS = 2000;
+const GET_CACHE_LIMIT = 40;
+const getCache = new Map<string, { value: unknown; expires: number }>();
+const getInFlight = new Map<string, Promise<unknown>>();
+
+/** Drop short-lived GET cache entries so fresh data is loaded after writes. */
+export function invalidateApiCache() {
+  getCache.clear();
+}
+
+function notifyApiMutation(path: string) {
+  invalidateApiCache();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("yq-api-mutated", { detail: { path } }),
+    );
+  }
+}
+
 export function refreshSession() {
   return refreshSessionInternal();
 }
@@ -69,7 +88,52 @@ function apiError(message: string, status: number, path?: string, requestId?: st
   return err;
 }
 
-export async function api<T>(
+export function api<T>(
+  path: string,
+  options: RequestInit = {},
+  retried = false,
+  idempotencyKey?: string,
+): Promise<T> {
+  const method = (options.method || "GET").toString().toUpperCase();
+  const dedupeable = method === "GET" && !retried;
+  const cacheable =
+    dedupeable && !path.startsWith("/auth/") && path !== "/csrf/";
+  const cacheKey = path;
+  if (dedupeable) {
+    if (cacheable) {
+      const cached = getCache.get(cacheKey);
+      if (cached && cached.expires > Date.now()) {
+        return Promise.resolve(cached.value as T);
+      }
+    }
+    const pending = getInFlight.get(cacheKey);
+    if (pending) return pending as Promise<T>;
+  }
+  const request = performApi<T>(path, options, retried, idempotencyKey);
+  if (!dedupeable) return request;
+  let tracked: Promise<T>;
+  tracked = request
+    .then((value) => {
+      if (cacheable) {
+        getCache.set(cacheKey, {
+          value,
+          expires: Date.now() + GET_CACHE_TTL_MS,
+        });
+        if (getCache.size > GET_CACHE_LIMIT) {
+          const oldest = getCache.keys().next().value;
+          if (oldest !== undefined) getCache.delete(oldest);
+        }
+      }
+      return value;
+    })
+    .finally(() => {
+      if (getInFlight.get(cacheKey) === tracked) getInFlight.delete(cacheKey);
+    });
+  getInFlight.set(cacheKey, tracked);
+  return tracked;
+}
+
+async function performApi<T>(
   path: string,
   options: RequestInit = {},
   retried = false,
@@ -162,7 +226,9 @@ export async function api<T>(
     throw apiError("The server returned an unexpected response.", r.status);
   }
   try {
-    return (await r.json()) as Promise<T>;
+    const data = (await r.json()) as T;
+    if (method !== "GET") notifyApiMutation(path);
+    return data;
   } catch {
     throw apiError("The server returned invalid data.", r.status || 200);
   }
@@ -194,6 +260,7 @@ export async function apiForm<T>(
     }
     throw error;
   }
+  if (r.ok) notifyApiMutation(path);
   if (!r.ok) {
     if ([502, 503, 504].includes(r.status) && !retried) {
       await new Promise((resolve) => setTimeout(resolve, 700));

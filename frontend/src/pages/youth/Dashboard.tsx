@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -17,7 +24,7 @@ import {
   CalendarCheck,
   Zap,
 } from "lucide-react";
-import { api } from "../../api";
+import { useDashboardData } from "../../hooks/useDashboardData";
 import { useLiveDashboard } from "../../hooks/useLiveDashboard";
 import { Card, Pill } from "../../components/ui";
 import { Loading } from "../../components/feedback/Loading";
@@ -27,12 +34,15 @@ import {
   GroupFrogMilestoneTrack,
   GroupMemberAvatar,
 } from "../../components/GroupFrogMilestoneTrack";
-import { EventMap } from "../../components/EventMap";
 import { AttendanceAdventure } from "../../components/attendance/AttendanceAdventure";
 import { SkillTree } from "../../components/SkillTree";
 import { t } from "../../i18n";
 
-type D = any;
+const EventMap = lazy(() =>
+  import("../../components/EventMap").then((module) => ({
+    default: module.EventMap,
+  })),
+);
 
 function Countdown({
   until,
@@ -66,26 +76,35 @@ function Countdown({
 }
 
 export function YouthDashboard() {
-  const [data, setData] = useState<D | null>(null);
-  const [error, setError] = useState("");
+  const { data, error, refresh } = useDashboardData();
   const [offline, setOffline] = useState(!navigator.onLine);
   const [activeTheme, setActiveTheme] = useState<string>(
     () => document.documentElement.dataset.theme || "meadow",
   );
+  const [eventSection, setEventSection] = useState<HTMLElement | null>(null);
+  const [eventMapVisible, setEventMapVisible] = useState(false);
   const ready = useRef(false);
-  const refresh = useCallback(async () => {
-    try {
-      setError("");
-      setData(await api<D>("/dashboard/"));
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Unable to load your dashboard.",
-      );
-    }
-  }, []);
 
   useEffect(() => {
-    void refresh();
+    if (!eventSection || eventMapVisible) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setEventMapVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setEventMapVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "500px 0px" },
+    );
+    observer.observe(eventSection);
+    return () => observer.disconnect();
+  }, [eventSection, eventMapVisible]);
+
+  useEffect(() => {
     const on = () => setOffline(false),
       off = () => setOffline(true);
     window.addEventListener("online", on);
@@ -94,7 +113,7 @@ export function YouthDashboard() {
       window.removeEventListener("online", on);
       window.removeEventListener("offline", off);
     };
-  }, [refresh]);
+  }, []);
   useLiveDashboard("dashboard", refresh, undefined, Boolean(data));
 
   // React to Theme Studio previews immediately, and to the saved programme theme
@@ -508,7 +527,7 @@ export function YouthDashboard() {
           />
         </section>
 
-        <section className="yq-kid-event-row">
+        <section className="yq-kid-event-row" ref={setEventSection}>
           {event ? (
             <article className="yq-kid-panel">
               <div className="yq-kid-panel-heading">
@@ -536,18 +555,32 @@ export function YouthDashboard() {
                     : "Coming up soon — remember to scan the attendance QR code when you arrive to earn your onsite XP."}
                 </p>
               )}
-              <EventMap
-                value={event}
-                events={mapEvents}
-                onDirections={() =>
-                  event.directionsUrl &&
-                  window.open(
-                    event.directionsUrl,
-                    "_blank",
-                    "noopener,noreferrer",
-                  )
-                }
-              />
+              {eventMapVisible ? (
+                <Suspense
+                  fallback={
+                    <div className="yq-kid-map-placeholder" role="status">
+                      Loading map…
+                    </div>
+                  }
+                >
+                  <EventMap
+                    value={event}
+                    events={mapEvents}
+                    onDirections={() =>
+                      event.directionsUrl &&
+                      window.open(
+                        event.directionsUrl,
+                        "_blank",
+                        "noopener,noreferrer",
+                      )
+                    }
+                  />
+                </Suspense>
+              ) : (
+                <div className="yq-kid-map-placeholder" role="status">
+                  Loading map…
+                </div>
+              )}
             </article>
           ) : (
             <article className="yq-kid-panel yq-kid-event-empty">

@@ -520,6 +520,7 @@ class GameAssignment(models.Model):
     assigned_at=models.DateTimeField(auto_now_add=True)
     due_at=models.DateTimeField(null=True,blank=True)
     active=models.BooleanField(default=True)
+    completed_at=models.DateTimeField(null=True,blank=True)
 
     class Meta:
         constraints=[

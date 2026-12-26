@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
+import { invalidateApiCache } from "../api";
 import { CONFIG } from "../config";
+import { onIdle } from "../utils/idle";
 
 function buildUrl(scope: string, instanceId?: string) {
   const url = new URL(`${CONFIG.apiUrl}/live/events/`, window.location.origin);
@@ -27,30 +29,38 @@ export function useLiveDashboard(
         poll = undefined;
       }
     };
+    const triggerRefresh = () => {
+      // Live updates must not reuse a short-lived GET response from before the event.
+      invalidateApiCache();
+      refreshRef.current();
+    };
     const startPoll = () => {
       if (poll === undefined)
         poll = window.setInterval(() => {
-          if (document.visibilityState !== "hidden") refreshRef.current();
+          if (document.visibilityState !== "hidden") triggerRefresh();
         }, 10000);
     };
-    try {
-      source = new EventSource(buildUrl(scope, instanceId), {
-        withCredentials: true,
-      });
-      source.onopen = stopPoll;
-      source.addEventListener("dashboard-changed", () => refreshRef.current());
-      source.addEventListener("programme-unavailable", () =>
-        refreshRef.current(),
-      );
-      source.onerror = startPoll;
-    } catch {
-      startPoll();
-    }
+    const connect = () => {
+      if (disposed) return;
+      try {
+        source = new EventSource(buildUrl(scope, instanceId), {
+          withCredentials: true,
+        });
+        source.onopen = stopPoll;
+        source.addEventListener("dashboard-changed", triggerRefresh);
+        source.addEventListener("programme-unavailable", triggerRefresh);
+        source.onerror = startPoll;
+      } catch {
+        startPoll();
+      }
+    };
+    // Let the initial page request finish before opening a long-lived stream.
+    const cancelInitial = onIdle(connect, 1000);
     return () => {
       disposed = true;
+      cancelInitial();
       stopPoll();
       source?.close();
-      void disposed;
     };
   }, [scope, instanceId, enabled]);
 }

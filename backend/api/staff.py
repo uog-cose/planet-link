@@ -757,6 +757,72 @@ def staff_rewards(request):
     programme.save(update_fields=['updated_at'])
     return ok({'id':r.id},201)
 
+def _retire_game_assignment(assignment, actor, *, reason, previous_assignment_id=None):
+    """Deactivate one lifecycle row while keeping its history intact."""
+    if not assignment.active:
+        return
+    assignment.active = False
+    assignment.save(update_fields=['active'])
+    detail = {
+        'gameId': assignment.game_id,
+        'profileId': assignment.target_profile_id,
+        'groupId': assignment.target_group_id,
+        'reason': reason,
+    }
+    if previous_assignment_id is not None:
+        detail['previousAssignmentId'] = previous_assignment_id
+    AuditLog.objects.create(
+        actor=actor,
+        action='game_assignment_reassigned',
+        target=str(assignment.id),
+        detail=detail,
+    )
+
+
+def _create_game_assignment_lifecycle(
+    actor, game, *, target_group=None, target_profile=None, due_at=None,
+    reason='active_assignment_replaced',
+):
+    """Retire overlapping active assignments and create a fresh lifecycle.
+
+    Callers must hold ``transaction.atomic()`` and lock the game row so two
+    staff actions cannot race to create duplicate active assignments.
+    """
+    conflicts = {}
+    if target_group is not None:
+        for row in GameAssignment.objects.select_for_update().filter(
+            game=game, active=True, target_group=target_group,
+        ):
+            conflicts[row.id] = row
+        for row in GameAssignment.objects.select_for_update().filter(
+            game=game, active=True, target_profile__isnull=False,
+            target_profile__groups=target_group,
+        ):
+            conflicts[row.id] = row
+    else:
+        for row in GameAssignment.objects.select_for_update().filter(
+            game=game, active=True, target_profile=target_profile,
+        ):
+            conflicts[row.id] = row
+        # A direct assignment replaces any active group lifecycle that already
+        # covers this player, so staff can assign the same game again after it
+        # has been played without being blocked by an old group assignment.
+        for row in GameAssignment.objects.select_for_update().filter(
+            game=game, active=True, target_group__members=target_profile,
+        ):
+            conflicts[row.id] = row
+    for existing in conflicts.values():
+        _retire_game_assignment(existing, actor, reason=reason)
+    return GameAssignment.objects.create(
+        game=game,
+        assigned_by=actor,
+        target_group=target_group,
+        target_profile=target_profile,
+        due_at=due_at if due_at is not None else game.due_at,
+        active=True,
+    )
+
+
 @require_http_methods(["GET", "POST"])
 def game_assignments(request):
     actor = require_role(request, ['worker', 'admin'])
@@ -811,32 +877,32 @@ def game_assignments(request):
         profile = profiles_in_programme(programme).filter(id=body.get('profileId')).first() if body.get('profileId') else None
         if bool(group)==bool(profile):
             return ok({'detail':'Choose one group or one young person'},400)
-        if group and GameAssignment.objects.filter(game=assignment.game,active=True,target_group=group).exclude(id=assignment.id).exists():
-            return ok({'detail':'This game is already assigned to that group'},409)
-        if profile and GameAssignment.objects.filter(game=assignment.game,active=True,target_profile=profile).exclude(id=assignment.id).exists():
-            return ok({'detail':'This game is already assigned to that young person'},409)
-        if not assignment.game.active:
-            assignment.game.active=True
-            assignment.game.save(update_fields=['active'])
-            AuditLog.objects.create(actor=request.user,action='game_restored',target=str(assignment.game_id),detail={'reason':'assignment_reactivated'})
-        # A reassignment is a new assignment lifecycle. Keeping the old row inactive
-        # preserves audit/history while the new row gets a fresh assigned_at timestamp.
-        # This is important for drawing retries: previous submissions must not make a
-        # freshly reassigned game appear completed.
+        # A reassignment is a new assignment lifecycle. Keeping old rows inactive
+        # preserves audit/history while the new row gets a fresh assigned_at
+        # timestamp, so previously played rounds do not block reassignment and
+        # earlier drawing submissions do not make the fresh game appear completed.
         with transaction.atomic():
-            assignment.active=False
-            assignment.save(update_fields=['active'])
-            new_assignment=GameAssignment.objects.create(
-                game=assignment.game,
-                assigned_by=request.user,
+            locked_assignment = GameAssignment.objects.select_for_update().get(pk=assignment.pk)
+            game = Challenge.objects.select_for_update().get(pk=locked_assignment.game_id)
+            if not game.active:
+                game.active=True
+                game.save(update_fields=['active'])
+                AuditLog.objects.create(actor=request.user,action='game_restored',target=str(game.id),detail={'reason':'assignment_reactivated'})
+            _retire_game_assignment(
+                locked_assignment, request.user,
+                reason='reassigned_to_new_lifecycle',
+                previous_assignment_id=locked_assignment.id,
+            )
+            new_assignment = _create_game_assignment_lifecycle(
+                request.user, game,
                 target_group=group,
                 target_profile=profile,
-                due_at=body.get('dueAt') or assignment.game.due_at,
-                active=True,
+                due_at=body.get('dueAt') or locked_assignment.due_at or game.due_at,
+                reason='reassigned_to_new_lifecycle',
             )
             AuditLog.objects.create(actor=request.user,action='game_assignment_reassigned',target=str(new_assignment.id),detail={
-                'gameId':assignment.game_id,
-                'previousAssignmentId':assignment.id,
+                'gameId':game.id,
+                'previousAssignmentId':locked_assignment.id,
                 'profileId':profile.id if profile else None,
                 'groupId':group.id if group else None,
             })
@@ -970,40 +1036,19 @@ def game_assignments(request):
         profiles=list(profiles_in_programme(programme).filter(id__in=profile_ids or [])) if profile_ids else []
         if profiles:
             return ok({'detail':'Choose either a group or young people, not both.'},400)
-        direct_rows=list(GameAssignment.objects.filter(game=game,active=True,target_profile__isnull=False,target_profile__groups=group).select_related('target_profile'))
-        for direct in direct_rows:
-            profile=direct.target_profile
-            if game.kind=='drawing':
-                played=DrawingSubmission.objects.filter(profile=profile,game=game,assignment=direct).exists()
-            elif game.kind in GAME_TYPES:
-                played=GameAttempt.objects.filter(profile=profile,game=game,assignment=direct,status='completed',started_at__gte=direct.assigned_at).exists()
-            else:
-                played=False
-            if not played:
-                return ok({'detail':f'This game is already assigned to {profile.gamertag} and has not been used yet.'},409)
-            direct.active=False
-            direct.save(update_fields=['active'])
-            AuditLog.objects.create(actor=request.user,action='game_assignment_reassigned',target=str(direct.id),detail={'gameId':game.id,'profileId':profile.id,'reason':'completed_lifecycle_reassigned_to_group'})
-        existing_group=GameAssignment.objects.filter(game=game,active=True,target_group=group).first()
-        if existing_group:
-            members=list(group.members.filter(id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id')))
-            incomplete=[]
-            for profile in members:
-                if game.kind=='drawing':
-                    played=DrawingSubmission.objects.filter(profile=profile,game=game,assignment=existing_group).exists()
-                elif game.kind in GAME_TYPES:
-                    played=GameAttempt.objects.filter(profile=profile,game=game,assignment=existing_group,status='completed',started_at__gte=existing_group.assigned_at).exists()
-                else:
-                    played=False
-                if not played: incomplete.append(profile.gamertag)
-            if incomplete:
-                return ok({'detail':f'This game is still active for {", ".join(incomplete[:3])}.'},409)
-            existing_group.active=False
-            existing_group.save(update_fields=['active'])
-            AuditLog.objects.create(actor=request.user,action='game_assignment_reassigned',target=str(existing_group.id),detail={'gameId':game.id,'groupId':group.id,'reason':'completed_group_lifecycle_reassigned'})
-        assignment=GameAssignment.objects.create(game=game,assigned_by=request.user,target_group=group,due_at=body.get('dueAt') or game.due_at)
-        members=group.members.filter(id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id'))
-        for member in members: create_notification(profile=member,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/games')
+        members = list(group.members.filter(
+            id__in=profiles_in_programme(programme).filter(user__is_active=True).values('id')
+        ))
+        with transaction.atomic():
+            game = Challenge.objects.select_for_update().get(pk=game.pk)
+            assignment = _create_game_assignment_lifecycle(
+                request.user, game,
+                target_group=group,
+                due_at=body.get('dueAt') or game.due_at,
+                reason='active_direct_assignment_replaced_by_group',
+            )
+            for member in members:
+                create_notification(profile=member,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/games')
         programme.save(update_fields=['updated_at'])
         return ok({'id':assignment.id,'count':1},201)
     raw_ids = profile_ids if profile_ids is not None else ([body.get('profileId')] if body.get('profileId') else [])
@@ -1012,45 +1057,16 @@ def game_assignments(request):
     raw_ids=list(dict.fromkeys(raw_ids))[:200]
     profiles=list(profiles_in_programme(programme).filter(id__in=raw_ids))
     if not profiles:return ok({'detail':'Choose at least one young person'},400)
-    if GameAssignment.objects.filter(game=game,active=True,target_group__members__in=profiles).exists(): return ok({'detail':'One or more players already receive this game through a group'},409)
-    existing_rows={
-        row.target_profile_id: row
-        for row in GameAssignment.objects.filter(game=game,active=True,target_profile_id__in=[x.id for x in profiles]).select_related('game')
-    }
-    created=[]
-    for profile in profiles:
-        existing=existing_rows.get(profile.id)
-        if existing:
-            # A completed lifecycle may be assigned again.  Keep the old lifecycle
-            # as immutable history and create a fresh assignment so the player gets
-            # a fresh attempt window.  An unfinished active assignment is still a
-            # conflict and is deliberately not duplicated.
-            if game.kind == 'drawing':
-                played = DrawingSubmission.objects.filter(
-                    profile=profile, game=game, assignment=existing
-                ).exists()
-            elif game.kind in GAME_TYPES:
-                played = GameAttempt.objects.filter(
-                    profile=profile, game=game, assignment=existing, status='completed',
-                    started_at__gte=existing.assigned_at
-                ).exists()
-            else:
-                played = False
-            if not played:
-                continue
-            existing.active=False
-            existing.save(update_fields=['active'])
-            AuditLog.objects.create(
-                actor=request.user,
-                action='game_assignment_reassigned',
-                target=str(existing.id),
-                detail={'gameId':game.id,'profileId':profile.id,'reason':'completed_lifecycle_reassigned'},
-            )
-        created.append(GameAssignment.objects.create(
-            game=game, assigned_by=request.user, target_profile=profile,
-            due_at=body.get('dueAt') or game.due_at
-        ))
-        create_notification(profile=profile,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/games')
-    if not created:return ok({'detail':'This game is already assigned to the selected players'},409)
+    with transaction.atomic():
+        game = Challenge.objects.select_for_update().get(pk=game.pk)
+        created=[]
+        for profile in profiles:
+            created.append(_create_game_assignment_lifecycle(
+                request.user, game,
+                target_profile=profile,
+                due_at=body.get('dueAt') or game.due_at,
+                reason='active_direct_assignment_replaced',
+            ))
+            create_notification(profile=profile,title='New game assigned',body=f'{game.title} is ready in Games.',kind='game',url='/games')
     programme.save(update_fields=['updated_at'])
     return ok({'ids':[x.id for x in created],'count':len(created)},201)

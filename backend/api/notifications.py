@@ -4,18 +4,11 @@ from asgiref.sync import sync_to_async
 from django.http import StreamingHttpResponse
 from django.views.decorators.http import require_GET
 from django.db import transaction
+from core.services import notification_target_url
 
 def _notification_url(profile, url):
     """Map legacy notification routes to the current role-specific pages."""
-    raw = str(url or '').strip()
-    if not raw:
-        return '/notifications'
-    if getattr(profile, 'role', '') == 'youth':
-        if raw == '/challenges':
-            return '/games'
-        if raw.startswith('/challenges?'):
-            return '/games?' + raw.split('?', 1)[1]
-    return raw
+    return notification_target_url(profile, url)
 
 
 @require_http_methods(["GET", "POST", "DELETE"])

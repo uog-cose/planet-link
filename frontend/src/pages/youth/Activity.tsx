@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api } from "../../api";
+import { useState } from "react";
+import { useDashboardData } from "../../hooks/useDashboardData";
 import { Card } from "../../components/ui";
 import { EmptyCard } from "../../components/EmptyCard";
 import { Loading } from "../../components/feedback/Loading";
@@ -20,13 +20,8 @@ type ActivityTab = {
 };
 
 export function Activity() {
-  const [data, setData] = useState<any>(null);
+  const { data } = useDashboardData();
   const [tab, setTab] = useState("xp");
-  useEffect(() => {
-    api<any>("/dashboard/")
-      .then(setData)
-      .catch(() => setData({}));
-  }, []);
   if (!data) return <Loading />;
   const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const withinWeek = (row: any) => {

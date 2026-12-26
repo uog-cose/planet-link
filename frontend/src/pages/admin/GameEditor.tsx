@@ -283,13 +283,16 @@ export function GameEditor() {
   function selectGame(id: string) {
     setGameId(id);
     setEditorOpen(true);
-    setAssignmentPanel("");
     const g = data.games.find((x: any) => String(x.id) === id);
     if (!g) {
       resetForm();
       setEditorOpen(true);
       return;
     }
+    const hasActiveAssignments = data.assignments.some(
+      (a: any) => String(a.game_id) === id && a.active,
+    );
+    setAssignmentPanel(hasActiveAssignments ? "revoke" : "assign");
     setTitle(g.title);
     setDescription(g.description || "");
     setKind(g.kind);
@@ -306,7 +309,7 @@ export function GameEditor() {
     setScoringPolicy(g.scoring_policy === "last" ? "last" : "best");
     setGameConfig(g.game_config || {});
     setConfigText({});
-    setStep(1);
+    setStep(hasActiveAssignments ? 4 : 1);
   }
   function setRange(i: number, key: string, value: string) {
     const clean = value.replace(/[^0-9]/g, "").replace(/^0+(?=\d)/, "");

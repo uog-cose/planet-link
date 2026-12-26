@@ -157,7 +157,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   border-radius: 12px;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--accent) 55%, transparent) transparent;

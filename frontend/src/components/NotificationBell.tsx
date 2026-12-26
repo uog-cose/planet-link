@@ -12,6 +12,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "../api";
+import { notificationTargetUrl } from "../utils/notificationUrl";
+import { onIdle } from "../utils/idle";
 import { Pill } from "./ui";
 
 type Notice = {
@@ -73,7 +75,7 @@ export function NotificationBell({
           inFlight = false;
         });
     };
-    void loadCount();
+    let cancelInitial = onIdle(loadCount, 900);
     const reconcile = window.setInterval(() => {
       if (document.visibilityState !== "hidden") loadCount();
     }, 60000);
@@ -87,6 +89,7 @@ export function NotificationBell({
     window.addEventListener("yq-notifications-read", onRead);
     return () => {
       alive = false;
+      cancelInitial();
       window.clearInterval(reconcile);
       window.removeEventListener("yq-notification-received", onReceived);
       window.removeEventListener("yq-notifications-read", onRead);
@@ -94,10 +97,10 @@ export function NotificationBell({
   }, [open]);
   const openNotice = (notice: Notice) => {
     if (notice.clearing) return;
-    const target = String(notice.url || "/notifications").trim() || "/notifications";
+    const target = notificationTargetUrl(notice.url);
     setOpen(false);
     setClosing(false);
-    navigate(target);
+    if (target) navigate(target);
   };
   const openPanel = () => {
     setClosing(false);

@@ -1,4 +1,13 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useState,
+  type ComponentType,
+  type Dispatch,
+  type LazyExoticComponent,
+  type SetStateAction,
+} from "react";
 import { Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import {
   api,
@@ -7,20 +16,55 @@ import {
   hasClientSessionCookie,
 } from "./api";
 import { Login } from "./pages/auth/Login";
-import { ResetPassword } from "./pages/auth/ResetPassword";
-import { ChangePassword } from "./pages/auth/ChangePassword";
-import { Public } from "./pages/public/Public";
-import { PublicPointsRequest } from "./pages/public/PublicPointsRequest";
-import { AttendanceCheckIn } from "./pages/youth/AttendanceCheckIn";
 import { ErrorPage, AppErrorBoundary } from "./components/feedback/ErrorPage";
 import { Shell } from "./components/layout/Shell";
 import { User } from "./types";
 import { ToastProvider, useToast } from "./components/ToastProvider";
 import { AwardCelebration } from "./components/AwardCelebration";
 import { flushOfflineQueue } from "./offlineQueue";
-import { Privacy } from "./pages/Privacy";
-import { Cookies } from "./pages/Cookies";
-import { Guide } from "./pages/Guide";
+import { DashboardIdentityContext } from "./hooks/useDashboardData";
+
+function lazyPage(
+  loader: () => Promise<any>,
+  name: string,
+): LazyExoticComponent<ComponentType<any>> {
+  return lazy(async () => {
+    const module = await loader();
+    return { default: module[name] as ComponentType<any> };
+  });
+}
+const ResetPassword = lazyPage(
+  () => import("./pages/auth/ResetPassword"),
+  "ResetPassword",
+);
+const ChangePassword = lazyPage(
+  () => import("./pages/auth/ChangePassword"),
+  "ChangePassword",
+);
+const Public = lazyPage(() => import("./pages/public/Public"), "Public");
+const PublicPointsRequest = lazyPage(
+  () => import("./pages/public/PublicPointsRequest"),
+  "PublicPointsRequest",
+);
+const AttendanceCheckIn = lazyPage(
+  () => import("./pages/youth/AttendanceCheckIn"),
+  "AttendanceCheckIn",
+);
+const Privacy = lazyPage(() => import("./pages/Privacy"), "Privacy");
+const Cookies = lazyPage(() => import("./pages/Cookies"), "Cookies");
+const Guide = lazyPage(() => import("./pages/Guide"), "Guide");
+
+function BootLoading() {
+  return (
+    <div className="app-loading">
+      <div className="boot-skeleton">
+        <span />
+        <span />
+        <span />
+      </div>
+    </div>
+  );
+}
 
 function GlobalApiErrorNotice() {
   const { show } = useToast();
@@ -283,23 +327,21 @@ export function App() {
       cancelled = true;
     };
   }, []);
-  if (booting)
-    return (
-      <div className="app-loading">
-        <div className="boot-skeleton">
-          <span />
-          <span />
-          <span />
-        </div>
-      </div>
-    );
+  if (booting) return <BootLoading />;
+  const dashboardIdentity = auth
+    ? `${auth.role}:${auth.username}`
+    : "";
   return (
+    <DashboardIdentityContext.Provider value={dashboardIdentity}>
     <ToastProvider>
       <GlobalApiErrorNotice />
       <IdleSessionGuard auth={auth} setAuth={setAuth} />
-      <AwardCelebration />
+      <AwardCelebration
+        enabled={Boolean(auth) && location.pathname !== "/login"}
+      />
       <AppErrorBoundary>
-        <Routes>
+        <Suspense fallback={<BootLoading />}>
+          <Routes>
           <Route
             path="/login"
             element={
@@ -331,8 +373,10 @@ export function App() {
           <Route path="/check-in" element={<AttendanceCheckIn />} />
           <Route path="*" element={<Shell auth={auth} setAuth={setAuth} />} />
           <Route path="*" element={<ErrorPage kind="404" />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       </AppErrorBoundary>
     </ToastProvider>
+    </DashboardIdentityContext.Provider>
   );
 }
