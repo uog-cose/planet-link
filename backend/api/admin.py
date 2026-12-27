@@ -2,6 +2,7 @@ from .common import *
 from django.db import IntegrityError, DatabaseError, transaction
 from django.db.models.deletion import ProtectedError
 from django.utils.dateparse import parse_datetime
+from core.progression import rung_payload
 
 @require_http_methods(["GET", "POST", "PATCH"])
 def admin_instances(request):
@@ -562,6 +563,9 @@ def admin_config(request):
         AuditLog.objects.create(actor=request.user, action='programme_update', target=str(programme.id), detail={k:v for k,v in body.items() if str(k).lower() not in {'password','token','csrf','imagedata','public_map_token'}})
 
     rewards = list(Reward.objects.filter(programme=programme, active=True).order_by('name').values('id','name','description'))
-    row = {'id':programme.id,'name':programme.name,'location':programme.location,'theme':programme.theme,'theme_config':programme.theme_config,'target_xp':programme.target_xp,'milestones':programme.milestones,'rewards':rewards,'max_worker_points':programme.max_worker_points,'attendance_points':programme.attendance_points,'streak_rules':programme.streak_rules,'login_reward_config':programme.login_reward_config,'group_scoring_config':programme.group_scoring_config,'attendance_config':programme.attendance_config,'attendance_attention_days':programme.attendance_attention_days,'points_attention_days':programme.points_attention_days,'attention_grace_days':programme.attention_grace_days,'notification_retention_days':programme.notification_retention_days,'public_config':programme.public_config,'public_map_token':programme.public_map_token,'public_map_token_expires_at':programme.public_map_token_expires_at,'active':programme.active,'status':programme.status,'public_enabled':programme.public_enabled,'starts':programme.starts,'ends':programme.ends}
+    rungs = [rung_payload(rung) for rung in LevelRung.objects.filter(
+        programme=programme, group__isnull=True,
+    ).select_related('reward').order_by('xp', 'id')]
+    row = {'id':programme.id,'name':programme.name,'location':programme.location,'theme':programme.theme,'theme_config':programme.theme_config,'target_xp':programme.target_xp,'milestones':programme.milestones,'rewards':rewards,'rungs':rungs,'max_worker_points':programme.max_worker_points,'attendance_points':programme.attendance_points,'streak_rules':programme.streak_rules,'login_reward_config':programme.login_reward_config,'group_scoring_config':programme.group_scoring_config,'attendance_config':programme.attendance_config,'attendance_attention_days':programme.attendance_attention_days,'points_attention_days':programme.points_attention_days,'attention_grace_days':programme.attention_grace_days,'notification_retention_days':programme.notification_retention_days,'public_config':programme.public_config,'public_map_token':programme.public_map_token,'public_map_token_expires_at':programme.public_map_token_expires_at,'active':programme.active,'status':programme.status,'public_enabled':programme.public_enabled,'starts':programme.starts,'ends':programme.ends}
     return ok({'programmes':[row],'audit':list(AuditLog.objects.filter(programme=programme).order_by('-created_at')[:10].values('action','target','created_at'))})
 

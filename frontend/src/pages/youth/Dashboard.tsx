@@ -364,9 +364,12 @@ export function YouthDashboard() {
           <FrogMilestoneTrack
             currentXp={Number(data.profile?.currentXp ?? 0)}
             awards={Array.isArray(data.awards) ? data.awards : []}
+            rungs={Array.isArray(data.levelRungs) ? data.levelRungs : []}
             avatar={data.profile?.avatar}
             avatarImageUrl={data.profile?.avatarImageUrl}
             playerName={firstName}
+            milestoneCount={Number(data.profile?.milestoneNumber ?? 0)}
+            milestoneColor={data.profile?.milestoneColor}
           />
           <article className="yq-kid-score-card yq-kid-score-team">
             <div className="yq-kid-score-top">
@@ -428,6 +431,7 @@ export function YouthDashboard() {
               currentXp={teamXp}
               milestones={teamMilestones}
               members={teamMembers}
+              rungs={Array.isArray(team?.rungs) ? team.rungs : []}
             />
           </article>
         </section>

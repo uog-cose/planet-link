@@ -162,10 +162,17 @@
   align-items: center
 }
 
-.avatar-current-row>img {
+.avatar-current-row>img,
+.avatar-current-row>.milestone-avatar {
   border-radius: 18px;
   background: var(--tile1);
   padding: 3px
+}
+
+.avatar-current-row>.milestone-avatar {
+  border-radius: 50%;
+  background: none;
+  padding: 0
 }
 
 .avatar-current-row small {

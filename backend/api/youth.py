@@ -1,7 +1,9 @@
 from .common import *
+from .common import milestone_number
 from core.models import GroupTierUnlock
 from core.game_engine import GAME_TYPES, make_challenge, score_attempt, xp_for_performance, game_specific_xp, attempt_selection_metric
 from core.services import programme_local_date, attendance_streak_multiplier, scheduled_attendance_streak, effective_attendance_days, programme_progress_for, fresh_reward_inventory
+from core.progression import rung_payload, youth_grant_payload
 from django.http import FileResponse
 
 
@@ -286,6 +288,18 @@ def dashboard(request):
                 'unlockedAt': unlock.unlocked_at.isoformat() if unlock and collective_xp >= threshold else None,
             })
 
+        group_rung_unlocks = {
+            unlock.rung_id: unlock
+            for unlock in LevelRungUnlock.objects.filter(
+                group=group, rung__programme=programme, rung__active=True,
+            ).select_related('rung')
+        }
+        group_rungs = [
+            rung_payload(rung, group_rung_unlocks.get(rung.id))
+            for rung in LevelRung.objects.filter(
+                programme=programme, group=group, active=True,
+            ).select_related('reward').order_by('xp', 'id')
+        ]
         group_rows.append({
             'id': group.id, 'name': group.name, 'xp': collective_xp,
             'eligibleMembers': eligible_count, 'scoringXp': scoring_xp, 'averageXpPerMember': average_xp,
@@ -294,6 +308,7 @@ def dashboard(request):
             'targetXp': programme.target_xp,
             'progress': round(min(100, max(0, average_xp / max(1, programme.target_xp) * 100)), 1),
             'milestones': group_milestones,
+            'rungs': group_rungs,
             'members': [
                 {
                     'id': person.id,
@@ -484,7 +499,25 @@ def dashboard(request):
         'milestoneWithinDays': max(0, int(next_attendance_rule.get('events', next_attendance_rule.get('days', 0)) or 0) - attendance_streak) if next_attendance_rule else None,
         'nextRewardXp': int(round(attendance_base_xp * next_attendance_multiplier)),
     }
-    return ok({"loginStreak": login_streak_payload, "onsiteAttendanceStreak": attendance_streak_payload, "profile": {"gamertag": p.gamertag, "avatar": p.avatar, "avatarImageUrl": (request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None), "milestoneTier": milestone_tier(p, programme), "milestoneColor": milestone_color(p, programme), "currentXp": progress.current_xp, "lifetimeXp": progress.lifetime_xp, "level": progress.level, "streak": current_attendance_streak(p, programme), "groupXp": sum(int(g.get('xp',0) or 0) for g in groups)}, "groups": groups, "skills": skills, "badges": badges, "personalBests": personal_bests, "achievementStats": {"unlocked": achievement_unlocked, "total": achievement_total}, "awards": awards, "notifications": notes, "challenges": challenges, "drawings": drawings, "recentXp": recent_xp, "attendanceStats":{"last7":attendance_last7,"last28":attendance_last28,"daysLast7":sum(attendance_last7),"daysLast28":sum(attendance_last28),"trend":attendance_trend}, "attendanceHistory": attendance_history, "rewardCards": reward_cards, "rewardAvailable": reward_available, "activityTabs":{"attendance":list(p.attendances.filter(programme=programme).order_by("-attended_at")[:10].values("attended_at","attendance_date")),"scratch":list(p.scratch_claims.filter(reward__programme=programme).order_by("-claimed_at")[:10].values("award_name","amount","claimed_at")),"games":game_activity,"pointsAssigned":points_assigned,"publicPoints":list(p.xp_transactions.filter(programme=programme,source__in=["public","public-points"]).order_by("-created_at")[:10].values("amount","reason","created_at"))}, "programme": programme and {"name":programme.name,"location":programme.location,"theme":programme.theme,"target_xp":programme.target_xp,"theme_config":programme.theme_config,"milestones":programme.milestones,"dashboardConfig":((programme.public_config or {}).get("youthDashboard", {}) if isinstance(programme.public_config,dict) else {})}, **events})
+    individual_rung_unlocks = {
+        unlock.rung_id: unlock
+        for unlock in LevelRungUnlock.objects.filter(
+            profile=p, rung__programme=programme, rung__active=True,
+        ).select_related('rung')
+    }
+    level_rungs = [
+        rung_payload(rung, individual_rung_unlocks.get(rung.id))
+        for rung in LevelRung.objects.filter(
+            programme=programme, group__isnull=True, active=True,
+        ).select_related('reward').order_by('xp', 'id')
+    ]
+    rung_grants = list(
+        LevelAwardGrant.objects.filter(profile=p, programme=programme)
+        .select_related('rung', 'reward', 'profile', 'reviewed_by', 'fulfilled_by')
+        .order_by('-created_at', '-id')[:100]
+    )
+    rung_award_payloads = [youth_grant_payload(grant) for grant in rung_grants]
+    return ok({"loginStreak": login_streak_payload, "onsiteAttendanceStreak": attendance_streak_payload, "profile": {"gamertag": p.gamertag, "avatar": p.avatar, "avatarImageUrl": (request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None), "milestoneTier": milestone_tier(p, programme), "milestoneColor": milestone_color(p, programme), "milestoneNumber": milestone_number(p, programme), "currentXp": progress.current_xp, "lifetimeXp": progress.lifetime_xp, "level": progress.level, "streak": current_attendance_streak(p, programme), "groupXp": sum(int(g.get('xp',0) or 0) for g in groups)}, "groups": groups, "skills": skills, "badges": badges, "personalBests": personal_bests, "achievementStats": {"unlocked": achievement_unlocked, "total": achievement_total}, "awards": awards, "levelRungs": level_rungs, "rungAwards": rung_award_payloads, "rungAwardsPendingCount": sum(1 for grant in rung_grants if grant.status == 'pending'), "notifications": notes, "challenges": challenges, "drawings": drawings, "recentXp": recent_xp, "attendanceStats":{"last7":attendance_last7,"last28":attendance_last28,"daysLast7":sum(attendance_last7),"daysLast28":sum(attendance_last28),"trend":attendance_trend}, "attendanceHistory": attendance_history, "rewardCards": reward_cards, "rewardAvailable": reward_available, "activityTabs":{"attendance":list(p.attendances.filter(programme=programme).order_by("-attended_at")[:10].values("attended_at","attendance_date")),"scratch":list(p.scratch_claims.filter(reward__programme=programme).order_by("-claimed_at")[:10].values("award_name","amount","claimed_at")),"games":game_activity,"pointsAssigned":points_assigned,"publicPoints":list(p.xp_transactions.filter(programme=programme,source__in=["public","public-points"]).order_by("-created_at")[:10].values("amount","reason","created_at"))}, "programme": programme and {"name":programme.name,"location":programme.location,"theme":programme.theme,"target_xp":programme.target_xp,"theme_config":programme.theme_config,"milestones":programme.milestones,"dashboardConfig":((programme.public_config or {}).get("youthDashboard", {}) if isinstance(programme.public_config,dict) else {})}, **events})
 
 @require_http_methods(["POST"])
 def xp(request):
@@ -995,7 +1028,43 @@ def rewards(request):
             )
             if available or int(r.fallback_xp or 0) > 0:
                 items.append({'id':r.id,'name':r.name,'description':r.description,'cost_xp':r.cost_xp,'awardCount':available,'fallbackXp':r.fallback_xp,'end_at':r.end_at})
-    return ok({'items':items})
+    rung_grants = list(
+        LevelAwardGrant.objects.filter(profile=p, programme=programme)
+        .select_related('rung', 'reward', 'profile', 'reviewed_by', 'fulfilled_by')
+        .order_by('-created_at', '-id')[:100]
+    )
+    scratch_awards = []
+    for claim in ScratchClaim.objects.filter(
+        profile=p, reward__programme=programme,
+    ).select_related('reward', 'fulfillment').order_by('-claimed_at', '-id')[:100]:
+        fulfillment = getattr(claim, 'fulfillment', None) if claim.award_type != 'xp' else None
+        status = 'credited' if claim.award_type == 'xp' else (
+            fulfillment.status if fulfillment else 'pending'
+        )
+        row = {
+            'id': claim.id,
+            'rewardId': claim.reward_id,
+            'rewardName': claim.reward.name if claim.reward_id else '',
+            'awardName': claim.award_name,
+            'awardType': claim.award_type,
+            'amount': int(claim.amount or 0),
+            'status': status,
+            'claimedAt': claim.claimed_at.isoformat() if claim.claimed_at else None,
+        }
+        # A QR/text prize stays secret until staff have approved/completed the
+        # fulfilment. Its raw value is never returned while pending.
+        if (
+            claim.award_type in {'qr', 'text'}
+            and status == 'fulfilled' and claim.award_value
+        ):
+            row['awardValue'] = claim.award_value
+        scratch_awards.append(row)
+    return ok({
+        'items': items,
+        'rungAwards': [youth_grant_payload(grant) for grant in rung_grants],
+        'rungAwardsPendingCount': sum(1 for grant in rung_grants if grant.status == 'pending'),
+        'scratchAwards': scratch_awards,
+    })
 
 @require_http_methods(["POST"])
 @auth_required
@@ -1056,6 +1125,7 @@ def scratch_claim(request):
             except (TypeError,ValueError): remaining=0
             if remaining>0: available.append(a)
         award_type='xp'
+        award_value=''
         if not available:
             amount=max(0,int(reward.fallback_xp or 0))
             if amount <= 0:return ok({'detail':'This scratch card has no awards remaining'},409)
@@ -1073,21 +1143,30 @@ def scratch_claim(request):
             pick=secrets.randbelow(total_weight)+1
             award=next(candidate for candidate,cumulative in weighted if pick <= cumulative)
             award_name=str(award.get('name','Reward'))[:120]
-            award_type=str(award.get('type','other')).strip().lower()
-            if award_type not in {'xp','physical','voucher','other'}: award_type='other'
+            award_type=str(award.get('type') or '').strip().lower()
             try: amount=max(0,int(award.get('xp',0) or 0))
             except (TypeError,ValueError): amount=0
+            if not award_type:
+                award_type='xp' if amount > 0 else 'other'
+            if award_type not in {'xp','physical','voucher','qr','text','other'}: award_type='other'
+            if award_type != 'xp':
+                award_value=str(award.get('value','')).strip()[:500]
             award['remaining']=max(0,int(award.get('remaining', award.get('quantity', 1)) or 0)-1)
             assignment.awards_remaining = awards
             assignment.save(update_fields=['awards_remaining'])
         if assignment.awards_remaining is None:
             assignment.awards_remaining = awards
             assignment.save(update_fields=['awards_remaining'])
-        claim=ScratchClaim.objects.create(reward=reward,profile=p,reward_assignment=assignment,award_name=award_name,award_type=award_type,amount=amount)
+        claim=ScratchClaim.objects.create(reward=reward,profile=p,reward_assignment=assignment,award_name=award_name,award_type=award_type,award_value=award_value,amount=amount)
         if amount:
             award_xp(target=p,actor=request.user,amount=amount,source='scratch-card',reason=f'Scratch card: {award_name}',notify=False,programme=programme)
         reward_title='Scratch card reward'
-        reward_body=(f'{award_name} · +{amount} XP' if amount else f'{award_name} revealed')
+        if amount:
+            reward_body=f'{award_name} · +{amount} XP'
+        elif award_type in {'qr','text'}:
+            reward_body=f'{award_name} is waiting for staff approval.'
+        else:
+            reward_body=f'{award_name} revealed'
         # If the assignment notification has not been shown yet, turn that pending
         # event into the actual revealed reward instead of creating two popups for
         # the same scratch-card journey. If it was already delivered, the claim is
@@ -1107,8 +1186,13 @@ def scratch_claim(request):
         if award_type != 'xp':
             RewardFulfillment.objects.create(claim=claim)
     status='pending' if award_type != 'xp' else None
-    message=f'{award_name} revealed.' if award_type != 'xp' else f'{award_name} revealed and {amount} XP was added automatically.'
-    return ok({'claimId':claim.id,'award':award_name,'awardType':award_type,'amount':amount,'fulfillmentStatus':status,'message':message,'notificationId':notification.id if notification else None},201)
+    if award_type == 'xp':
+        message=f'{award_name} revealed and {amount} XP was added automatically.'
+    elif award_type in {'qr','text'}:
+        message=f'{award_name} is waiting for staff approval before its value can be viewed.'
+    else:
+        message=f'{award_name} revealed.'
+    return ok({'claimId':claim.id,'award':award_name,'awardType':award_type,'amount':amount,'fulfillmentStatus':status,'approvalRequired':award_type in {'qr','text'},'message':message,'notificationId':notification.id if notification else None},201)
 
 def drawing_xp_for_accuracy(game, accuracy):
     from core.game_engine import validate_drawing_ranges
@@ -1399,5 +1483,5 @@ def profile_avatar(request):
     p.avatar=avatar
     if p.avatar_image: p.avatar_image.delete(save=False)
     p.save(update_fields=['avatar','avatar_image'])
-    return ok({'ok':True,'avatar':p.avatar,'avatarImageUrl':None,'milestoneTier':milestone_tier(p),'milestoneColor':milestone_color(p)})
+    return ok({'ok':True,'avatar':p.avatar,'avatarImageUrl':None,'milestoneTier':milestone_tier(p),'milestoneColor':milestone_color(p),'milestoneNumber':milestone_number(p)})
 

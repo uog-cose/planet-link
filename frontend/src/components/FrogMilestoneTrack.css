@@ -9,10 +9,10 @@
     height: 42px;
     place-items: center;
     overflow: hidden;
-    border: 2px solid color-mix(in srgb, var(--accent, #2e9b69) 58%, #fff);
+    border: 2px solid var(--player-milestone-color, color-mix(in srgb, var(--accent, #2e9b69) 58%, #fff));
     border-radius: 50%;
     background: #eaf5e7;
-    box-shadow: 0 2px 6px rgba(20, 28, 60, .12);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--player-milestone-color, #6f778d) 20%, transparent), 0 2px 6px rgba(20, 28, 60, .12);
     line-height: 1;
 }
 
@@ -171,6 +171,96 @@
     background: #9be0a5;
 }
 
+.youth-dashboard-v3 .yq-frog-gate.is-rung {
+    width: 47%;
+    min-height: 38px;
+    gap: 6px;
+    padding: 5px 8px;
+    border: 2px dashed #b46b00;
+    border-radius: 14px 14px 14px 4px;
+    color: #5a3900;
+    background: linear-gradient(135deg, #fff9e6 0%, #ffe7a6 100%);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55), 0 3px 0 rgba(126, 77, 0, .18), 0 4px 10px rgba(80, 50, 0, .14);
+}
+
+.youth-dashboard-v3 .yq-frog-gate.is-rung.is-rung-left {
+    left: 2%;
+}
+
+.youth-dashboard-v3 .yq-frog-gate.is-rung.is-rung-right {
+    right: 2%;
+    left: auto;
+    border-radius: 14px 14px 4px 14px;
+}
+
+.youth-dashboard-v3 .yq-frog-gate.is-rung::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    width: 14px;
+    border-top: 2px dashed #b46b00;
+}
+
+.youth-dashboard-v3 .yq-frog-gate.is-rung.is-rung-left::after {
+    right: -14px;
+}
+
+.youth-dashboard-v3 .yq-frog-gate.is-rung.is-rung-right::after {
+    left: -14px;
+}
+
+.youth-dashboard-v3 .yq-frog-gate.is-rung.is-unlocked {
+    color: #4a2e00;
+    border-color: #c57a00;
+    background: linear-gradient(135deg, #ffeaa5 0%, #f6c95b 100%);
+}
+
+.youth-dashboard-v3 .yq-frog-gate.is-rung .yq-frog-gate-icon {
+    flex-basis: 24px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: rgba(180, 107, 0, .14);
+}
+
+.youth-dashboard-v3 .yq-frog-gate.is-rung .yq-frog-gate-copy strong {
+    font-size: .71rem;
+}
+
+.youth-dashboard-v3 .yq-frog-gate.is-rung .yq-frog-gate-copy small {
+    font-size: .6rem;
+    opacity: .78;
+}
+
+.youth-dashboard-v3 .yq-frog-gate.is-rung .yq-frog-gate-xp {
+    font-size: .61rem;
+}
+
+.youth-dashboard-v3 .yq-frog-gate-number {
+    display: grid;
+    flex: 0 0 21px;
+    width: 21px;
+    height: 21px;
+    place-items: center;
+    border-radius: 50%;
+    color: #34445a;
+    background: #ffcf33;
+    font-size: .68rem;
+    font-weight: 900;
+}
+
+.youth-dashboard-v3 .yq-frog-rung-badge {
+    display: grid;
+    flex: 0 0 22px;
+    width: 22px;
+    height: 22px;
+    place-items: center;
+    border-radius: 7px;
+    color: #ffe7a6;
+    background: #7a4900;
+    box-shadow: 0 2px 4px rgba(80, 50, 0, .2);
+}
+
 .youth-dashboard-v3 .yq-frog-gate-icon {
     display: grid;
     flex: 0 0 27px;
@@ -247,7 +337,27 @@
     border: 3px solid #fff;
     border-radius: 50%;
     background: #eaf5e7;
-    box-shadow: 0 0 0 2px var(--accent, #2e9b69), 0 5px 10px rgba(20, 28, 60, .3);
+    box-shadow: 0 0 0 3px var(--milestone-border, #6f778d), 0 5px 10px rgba(20, 28, 60, .3);
+}
+
+.youth-dashboard-v3 .yq-frog-avatar-count {
+    position: absolute;
+    right: -5px;
+    bottom: -3px;
+    z-index: 3;
+    display: grid;
+    min-width: 21px;
+    height: 21px;
+    padding: 0 4px;
+    place-items: center;
+    border: 2px solid var(--milestone-border, #6f778d);
+    border-radius: 999px;
+    color: #243247;
+    background: #fff;
+    box-shadow: 0 2px 6px rgba(20, 28, 60, .26);
+    font-size: .64rem;
+    font-weight: 900;
+    line-height: 1;
 }
 
 .youth-dashboard-v3 .yq-progress-marker-photo img {
@@ -358,6 +468,18 @@
         width: 90%;
         gap: 6px;
         padding-inline: 7px;
+    }
+
+    .youth-dashboard-v3 .yq-frog-gate.is-rung {
+        width: 62%;
+    }
+
+    .youth-dashboard-v3 .yq-frog-gate.is-rung.is-rung-left {
+        left: 5%;
+    }
+
+    .youth-dashboard-v3 .yq-frog-gate.is-rung.is-rung-right {
+        right: 5%;
     }
 
     .youth-dashboard-v3 .yq-frog-gate-copy strong {

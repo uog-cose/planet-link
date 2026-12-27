@@ -162,7 +162,7 @@ def fresh_reward_inventory(reward):
     return inventory
 
 
-def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, notify=True, programme=None):
+def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, notify=True, programme=None, evaluate_rungs=True):
     """Award XP against one programme ledger without leaking totals across memberships."""
     amount = int(round(amount * float(group_multiplier)))
     if amount == 0:
@@ -214,6 +214,9 @@ def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, not
                     )
                     if created:
                         unlocked_group_tiers.append((group, unlock))
+        if evaluate_rungs and amount > 0:
+            from .progression import evaluate_level_rungs
+            evaluate_level_rungs(target, programme, actor=actor, notify=notify)
     if notify:
         create_notification(profile=target, title=f'{amount:+d} XP', body=str(reason)[:300], kind='penalty' if amount < 0 else 'xp', url='/')
     if notify:

@@ -29,10 +29,10 @@ def points_qr(request):
     if existing and not renew and existing.token:
         # Keep the current public QR stable across dashboard mounts. A deliberate
         # refresh is the only action that rotates/invalidate the previous token.
-        return ok({"token": existing.token, "milestoneTier": milestone_tier(p), "stable": True})
+        return ok({"token": existing.token, "milestoneTier": milestone_tier(p), "milestoneColor": milestone_color(p), "milestoneNumber": milestone_number(p), "stable": True})
     token = secrets.token_urlsafe(32)
     PointsQrToken.objects.update_or_create(profile=p, defaults={"token": token, "token_hash": token_hash(token), "active": True})
-    return ok({"token": token, "milestoneTier": milestone_tier(p), "stable": False})
+    return ok({"token": token, "milestoneTier": milestone_tier(p), "milestoneColor": milestone_color(p), "milestoneNumber": milestone_number(p), "stable": False})
 
 @require_http_methods(["GET"])
 def points_scan_info(request):
@@ -41,7 +41,7 @@ def points_scan_info(request):
     raw=str(request.GET.get("token",""))
     qr=PointsQrToken.objects.select_related("profile").filter(token_hash=token_hash(raw),active=True,profile__role="youth",profile__in=profiles_in_programme(active_programme_for(worker)),profile__user__is_active=True).first()
     if not qr:return ok({"detail":"Invalid points QR"},400)
-    return ok({"profileId":qr.profile_id,"gamertag":qr.profile.gamertag,"xp":programme_progress_for(qr.profile, active_programme_for(worker)).current_xp,"avatar":qr.profile.avatar,"milestoneTier":milestone_tier(qr.profile, active_programme_for(worker))})
+    return ok({"profileId":qr.profile_id,"gamertag":qr.profile.gamertag,"xp":programme_progress_for(qr.profile, active_programme_for(worker)).current_xp,"avatar":qr.profile.avatar,"milestoneTier":milestone_tier(qr.profile, active_programme_for(worker)),"milestoneColor":milestone_color(qr.profile, active_programme_for(worker)),"milestoneNumber":milestone_number(qr.profile, active_programme_for(worker))})
 
 @require_http_methods(["POST"])
 def points_scan(request):

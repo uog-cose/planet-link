@@ -33,7 +33,7 @@ def worker_participants(request):
         items.append({
             'id':person.id,'userId':person.user_id,'gamertag':person.gamertag,'avatar':person.avatar,
             'avatarImageUrl':request.build_absolute_uri(f'/api/profile/avatar-image/{person.id}/') if person.avatar_image else None,
-            'milestoneTier':milestone_tier(person,selected) if selected_membership else 'grey','milestoneColor':milestone_color(person,selected) if selected_membership else '#6f778d',
+            'milestoneTier':milestone_tier(person,selected) if selected_membership else 'grey','milestoneColor':milestone_color(person,selected) if selected_membership else '#6f778d','milestoneNumber':milestone_number(person,selected) if selected_membership else 0,
             'xp':selected_membership['currentXp'] if selected_membership else 0,
             'programmeId':person.programme_id,'programmes':memberships,
             'canEdit':actor.role=='admin' or (bool(selected_membership) and person.user.is_active and user_can_access_programme(actor.user,selected)),'canAward':bool(selected_membership and person.user.is_active),
@@ -76,7 +76,7 @@ def assign_avatar(request):
     target.avatar=avatar
     if target.avatar_image: target.avatar_image.delete(save=False)
     target.save(update_fields=["avatar","avatar_image"])
-    return ok({"ok":True,"avatar":avatar,"milestoneTier":milestone_tier(target, active_programme_for(profile_for(request)))})
+    return ok({"ok":True,"avatar":avatar,"milestoneTier":milestone_tier(target, active_programme_for(profile_for(request))),"milestoneColor":milestone_color(target, active_programme_for(profile_for(request))),"milestoneNumber":milestone_number(target, active_programme_for(profile_for(request)))})
 
 @require_http_methods(["POST"])
 def assign_avatar_upload(request):
@@ -111,7 +111,7 @@ def assign_avatar_upload(request):
     target.avatar_image.save(f'{target.id}{out_ext}',ContentFile(buffer.getvalue()),save=False)
     target.save(update_fields=['avatar_image'])
     AuditLog.objects.create(actor=request.user,action='avatar_uploaded',target=str(target.id),detail={'contentType':content_type,'size':len(buffer.getvalue())})
-    return ok({'ok':True,'avatarImageUrl':request.build_absolute_uri(f'/api/profile/avatar-image/{target.id}/'),'milestoneTier':milestone_tier(target, active_programme_for(actor)),'milestoneColor':milestone_color(target, active_programme_for(actor))})
+    return ok({'ok':True,'avatarImageUrl':request.build_absolute_uri(f'/api/profile/avatar-image/{target.id}/'),'milestoneTier':milestone_tier(target, active_programme_for(actor)),'milestoneColor':milestone_color(target, active_programme_for(actor)),'milestoneNumber':milestone_number(target, active_programme_for(actor))})
 
 @require_http_methods(["GET","POST"])
 def staff_accounts(request):
@@ -500,7 +500,7 @@ def staff_rewards(request):
             if a.target_group_id or (a.target_profile_id and (a.reward_id,a.target_profile_id) in covered_profiles): continue
             assignment_items.append({'id':a.id,'reward_id':a.reward_id,'target_group_id':None,'target_profile_id':a.target_profile_id,'playerCount':1,'assignmentIds':[a.id]})
         group_payload=[{'id':g.id,'name':g.name,'memberCount':sum(1 for m in g.members.all() if m.role=='youth' and ProgrammeMembership.objects.filter(user_id=m.user_id,programme=programme,status='active').exists() and m.user.is_active)} for g in groups]
-        fulfillments=list(RewardFulfillment.objects.filter(claim__reward__programme=programme,claim__award_type__in=['physical','voucher','other']).select_related('claim','claim__reward','claim__profile','fulfilled_by').order_by('-created_at')[:200].values('id','status','notes','fulfilled_at','created_at','claim_id','claim__award_name','claim__amount','claim__reward__name','claim__profile__id','claim__profile__gamertag'))
+        fulfillments=list(RewardFulfillment.objects.filter(claim__reward__programme=programme,claim__award_type__in=['physical','voucher','qr','text','other']).select_related('claim','claim__reward','claim__profile','fulfilled_by').order_by('-created_at')[:200].values('id','status','notes','fulfilled_at','created_at','claim_id','claim__award_name','claim__award_type','claim__award_value','claim__amount','claim__reward__name','claim__profile__id','claim__profile__gamertag'))
         return ok({'items':rewards,'assignments':assignment_items,'groups':group_payload,'youth':youth,'fulfillments':fulfillments})
     body=parse_json(request) or {}
     if body.get('action')=='assignment_players':
@@ -520,7 +520,7 @@ def staff_rewards(request):
             names=[]
         return ok({'assignmentId':assignment.id,'playerCount':len(names),'players':names})
     if body.get('action')=='fulfill':
-        try: fulfillment=RewardFulfillment.objects.select_related('claim','claim__reward','claim__profile').get(pk=int(body.get('fulfillmentId')),claim__reward__programme=active_programme_for(actor),claim__award_type__in=['physical','voucher','other'])
+        try: fulfillment=RewardFulfillment.objects.select_related('claim','claim__reward','claim__profile').get(pk=int(body.get('fulfillmentId')),claim__reward__programme=active_programme_for(actor),claim__award_type__in=['physical','voucher','qr','text','other'])
         except (TypeError,ValueError,RewardFulfillment.DoesNotExist): return ok({'detail':'Reward transaction not found'},404)
         if fulfillment.status=='fulfilled': return ok({'detail':'This reward is already marked as fulfilled'},409)
         fulfillment.status='fulfilled'; fulfillment.fulfilled_by=request.user; fulfillment.fulfilled_at=timezone.now(); fulfillment.notes=str(body.get('notes','')).strip()[:240]; fulfillment.save(update_fields=['status','fulfilled_by','fulfilled_at','notes'])

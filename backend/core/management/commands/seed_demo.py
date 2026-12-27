@@ -33,8 +33,8 @@ class Command(BaseCommand):
    defaults={'assigned_by':User.objects.get(username='worker')}
   )
   for reward_name,description,cost,awards in [
-   ('Mystery Box','A surprise scratch-card reward.',300,[{'name':'10 XP','xp':10,'quantity':10,'remaining':10,'available':True},{'name':'25 XP','xp':25,'quantity':5,'remaining':5,'available':True},{'name':'50 XP','xp':50,'quantity':2,'remaining':2,'available':True}]),
-   ('Studio Pass','Unlock a creative activity reward.',500,[{'name':'25 XP','xp':25,'quantity':8,'remaining':8,'available':True},{'name':'75 XP','xp':75,'quantity':3,'remaining':3,'available':True}])
+   ('Mystery Box','A surprise scratch-card reward.',300,[{'name':'10 XP','type':'xp','xp':10,'quantity':10,'remaining':10,'available':True},{'name':'25 XP','type':'xp','xp':25,'quantity':5,'remaining':5,'available':True},{'name':'50 XP','type':'xp','xp':50,'quantity':2,'remaining':2,'available':True}]),
+   ('Studio Pass','Unlock a creative activity reward.',500,[{'name':'25 XP','type':'xp','xp':25,'quantity':8,'remaining':8,'available':True},{'name':'75 XP','type':'xp','xp':75,'quantity':3,'remaining':3,'available':True}])
   ]:
    reward,_=Reward.objects.get_or_create(name=reward_name,programme=prog,defaults={'description':description,'cost_xp':cost,'awards':awards})
    if not reward.awards:

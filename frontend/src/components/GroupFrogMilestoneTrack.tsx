@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Crosshair, LockKeyhole, Target, Trophy, Users } from "lucide-react";
+import { CheckCircle2, Crosshair, Flag, LockKeyhole, Target, Trophy, Users } from "lucide-react";
 import { avatarAsset } from "./QuestArt";
+import { layoutTrackStops, useElementSize } from "./trackLayout";
 import "./GroupFrogMilestoneTrack.css";
 
 export type GroupMilestone = {
@@ -38,25 +39,38 @@ export function GroupMemberAvatar({
   );
 }
 
+export type GroupRung = {
+  id?: number | string | null;
+  name?: string | null;
+  xp?: number | string | null;
+  bonusXp?: number | string | null;
+  rewardName?: string | null;
+  active?: boolean | null;
+  unlocked?: boolean | null;
+  unlockedAt?: string | null;
+};
+
 type Props = {
   groupName: string;
   currentXp: number;
   milestones: readonly GroupMilestone[];
   members?: readonly GroupMember[];
+  rungs: readonly GroupRung[];
 };
 
-type Stop = {
+type BaseStop = {
+  kind: "milestone" | "rung";
   name: string;
   threshold: number;
   prize: string;
   key: string;
-  bottom: number;
+  unlockedHint: boolean;
+  side?: "left" | "right";
 };
+type Stop = BaseStop & { bottom: number };
 
-const TRACK_MIN_HEIGHT = 560;
 const TRACK_TOP_PADDING = 76;
 const TRACK_BOTTOM_PADDING = 82;
-const MIN_STOP_SPACING = 88;
 
 function toNonNegativeNumber(value: unknown): number {
   const parsed = typeof value === "number" || typeof value === "string" ? Number(value) : 0;
@@ -76,43 +90,75 @@ export function GroupFrogMilestoneTrack({
   currentXp,
   milestones,
   members = [],
+  rungs = [],
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const squadRef = useRef<HTMLDivElement>(null);
+  const [viewportRef, viewportSize] = useElementSize<HTMLDivElement>();
   const previousXpRef = useRef(toNonNegativeNumber(currentXp));
   const [isJumping, setIsJumping] = useState(false);
   const xp = toNonNegativeNumber(currentXp);
 
-  const stops = useMemo<Stop[]>(() => {
-    const normalized = (Array.isArray(milestones) ? milestones : [])
+  const baseStops = useMemo<BaseStop[]>(() => {
+    const milestoneStops = (Array.isArray(milestones) ? milestones : [])
       .map((milestone, index) => ({
+        kind: "milestone" as const,
         name: String(milestone?.name || `Milestone ${index + 1}`).trim(),
         threshold: toNonNegativeNumber(milestone?.xp),
         prize: String(milestone?.prize || "").trim(),
-        key: `${String(milestone?.name || "milestone")}-${toNonNegativeNumber(milestone?.xp)}-${index}`,
+        key: `milestone-${String(milestone?.name || "milestone")}-${toNonNegativeNumber(milestone?.xp)}-${index}`,
+        unlockedHint: false,
       }))
-      .filter((milestone) => milestone.threshold > 0 && milestone.name.length > 0)
-      .sort((a, b) => a.threshold - b.threshold);
-
-    const usableHeight = Math.max(
-      TRACK_MIN_HEIGHT - TRACK_TOP_PADDING - TRACK_BOTTOM_PADDING,
-      normalized.length * MIN_STOP_SPACING,
+      .filter((milestone) => milestone.threshold > 0 && milestone.name.length > 0);
+    const rungStops = (Array.isArray(rungs) ? rungs : [])
+      .filter((rung) => rung && rung.active !== false)
+      .map((rung, index) => {
+        const threshold = toNonNegativeNumber(rung?.xp);
+        const bonus = toNonNegativeNumber(rung?.bonusXp);
+        const rewardName = String(rung?.rewardName || "").trim();
+        const details = [
+          rewardName,
+          bonus > 0 ? `+${formatXp(bonus)} bonus XP` : "",
+        ].filter(Boolean);
+        return {
+          kind: "rung" as const,
+          name: String(rung?.name || `Rung ${index + 1}`).trim(),
+          threshold,
+          prize: details.join(" · "),
+          key: `rung-${String(rung?.id ?? index)}-${threshold}`,
+          unlockedHint: Boolean(rung?.unlocked),
+        };
+      })
+      .filter((rung) => rung.threshold > 0 && rung.name.length > 0)
+      .sort((a, b) => a.threshold - b.threshold)
+      .map((rung, index) => ({
+        ...rung,
+        side: (index % 2 === 0 ? "left" : "right") as "left" | "right",
+      }));
+    return [...milestoneStops, ...rungStops].sort((a, b) =>
+      a.threshold !== b.threshold
+        ? a.threshold - b.threshold
+        : a.kind === b.kind
+          ? 0
+          : a.kind === "milestone"
+            ? -1
+            : 1,
     );
+  }, [milestones, rungs]);
 
-    // Keep gates evenly spaced even when the configured XP thresholds are not.
-    // The squad position below interpolates between the actual threshold values.
-    return normalized.map((milestone, index) => ({
-      ...milestone,
-      bottom: TRACK_BOTTOM_PADDING + ((index + 1) / normalized.length) * usableHeight,
-    }));
-  }, [milestones]);
+  const { stops, trackHeight } = useMemo(
+    () =>
+      layoutTrackStops(baseStops, {
+        viewportHeight: viewportSize.height,
+        viewportWidth: viewportSize.width,
+        top: TRACK_TOP_PADDING,
+        bottom: TRACK_BOTTOM_PADDING,
+        fallbackViewportHeight: 410,
+      }),
+    [baseStops, viewportSize.height, viewportSize.width],
+  );
 
   const maxThreshold = stops[stops.length - 1]?.threshold || 1;
-  const usableHeight = Math.max(
-    TRACK_MIN_HEIGHT - TRACK_TOP_PADDING - TRACK_BOTTOM_PADDING,
-    stops.length * MIN_STOP_SPACING,
-  );
-  const trackHeight = TRACK_TOP_PADDING + usableHeight + TRACK_BOTTOM_PADDING;
   const squadBottom = useMemo(() => {
     if (!stops.length) return TRACK_BOTTOM_PADDING;
     for (let index = 0; index < stops.length; index += 1) {
@@ -157,7 +203,7 @@ export function GroupFrogMilestoneTrack({
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => centerOnSquad("auto"));
     return () => window.cancelAnimationFrame(frame);
-  }, [centerOnSquad, xp, trackHeight]);
+  }, [centerOnSquad, xp, trackHeight, squadBottom]);
 
   useEffect(() => {
     if (previousXpRef.current === xp) return;
@@ -190,7 +236,7 @@ export function GroupFrogMilestoneTrack({
             {/* <span><strong>{formatXp(xp)}</strong> group XP</span> */}
             {/* <span><strong>{progressPercent}%</strong> of milestone track</span> */}
           </div>
-          <div className="yq-group-frog-viewport">
+          <div className="yq-group-frog-viewport" ref={viewportRef}>
             <button
               type="button"
               className="yq-group-frog-recenter"
@@ -211,14 +257,15 @@ export function GroupFrogMilestoneTrack({
                   <span aria-hidden="true">🚦</span><strong>TEAM START</strong><small>0 XP</small>
                 </div>
                 {stops.map((stop, index) => {
-                  const isUnlocked = xp >= stop.threshold;
+                  const isUnlocked = xp >= stop.threshold || (stop.kind === "rung" && stop.unlockedHint);
                   return (
                     <div
-                      className={`yq-group-frog-gate${isUnlocked ? " is-unlocked" : ""}`}
+                      className={`yq-group-frog-gate${stop.kind === "rung" ? ` is-rung is-rung-${stop.side || "left"}` : ""}${isUnlocked ? " is-unlocked" : ""}`}
                       key={stop.key}
                       role="group"
                       style={{ bottom: `${stop.bottom}px` }}
-                      aria-label={`${stop.name}, ${formatXp(stop.threshold)} group XP, ${isUnlocked ? "unlocked" : "locked"}`}
+                      title={stop.prize ? `${stop.name} — ${stop.prize}` : stop.name}
+                      aria-label={`${stop.kind === "rung" ? "Rung: " : ""}${stop.name}, ${formatXp(stop.threshold)} group XP, ${isUnlocked ? "unlocked" : "locked"}`}
                     >
                       <span className="yq-group-frog-gate-icon" aria-hidden="true">
                         {isUnlocked ? <CheckCircle2 size={17} /> : <LockKeyhole size={16} />}
@@ -228,7 +275,11 @@ export function GroupFrogMilestoneTrack({
                         {stop.prize ? <small>{stop.prize}</small> : null}
                       </span>
                       <strong className="yq-group-frog-gate-xp">{formatXp(stop.threshold)} XP</strong>
-                      <span className="yq-group-frog-gate-number" aria-hidden="true">{index + 1}</span>
+                      {stop.kind === "rung" ? (
+                        <span className="yq-group-frog-rung-badge" aria-hidden="true"><Flag size={12} /></span>
+                      ) : (
+                        <span className="yq-group-frog-gate-number" aria-hidden="true">{index + 1}</span>
+                      )}
                     </div>
                   );
                 })}

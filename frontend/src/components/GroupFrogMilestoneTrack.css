@@ -151,6 +151,83 @@
     background: #9be0a5;
 }
 
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung {
+    width: 48%;
+    min-height: 38px;
+    gap: 6px;
+    padding: 5px 8px;
+    border: 2px dashed #b46b00;
+    border-radius: 14px 14px 14px 4px;
+    color: #5a3900;
+    background: linear-gradient(135deg, #fff9e6 0%, #ffe7a6 100%);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55), 0 3px 0 rgba(126, 77, 0, .18), 0 4px 10px rgba(80, 50, 0, .14);
+}
+
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung.is-rung-left {
+    left: 2%;
+}
+
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung.is-rung-right {
+    right: 2%;
+    left: auto;
+    border-radius: 14px 14px 4px 14px;
+}
+
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    width: 14px;
+    border-top: 2px dashed #b46b00;
+}
+
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung.is-rung-left::after {
+    right: -14px;
+}
+
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung.is-rung-right::after {
+    left: -14px;
+}
+
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung.is-unlocked {
+    color: #4a2e00;
+    border-color: #c57a00;
+    background: linear-gradient(135deg, #ffeaa5 0%, #f6c95b 100%);
+}
+
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung .yq-group-frog-gate-icon {
+    flex-basis: 23px;
+    width: 23px;
+    height: 23px;
+    border-radius: 50%;
+    background: rgba(180, 107, 0, .14);
+}
+
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung .yq-group-frog-gate-copy strong {
+    font-size: .7rem;
+}
+
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung .yq-group-frog-gate-copy small {
+    font-size: .59rem;
+    opacity: .78;
+}
+
+.youth-dashboard-v3 .yq-group-frog-gate.is-rung .yq-group-frog-gate-xp {
+    font-size: .59rem;
+}
+
+.youth-dashboard-v3 .yq-group-frog-rung-badge {
+    display: grid;
+    flex: 0 0 22px;
+    width: 22px;
+    height: 22px;
+    place-items: center;
+    border-radius: 7px;
+    color: #ffe7a6;
+    background: #7a4900;
+    box-shadow: 0 2px 4px rgba(80, 50, 0, .2);
+}
+
 .youth-dashboard-v3 .yq-group-frog-gate-icon {
     display: grid;
     flex: 0 0 25px;
@@ -420,6 +497,18 @@
         width: 92%;
         gap: 5px;
         padding-inline: 6px;
+    }
+
+    .youth-dashboard-v3 .yq-group-frog-gate.is-rung {
+        width: 64%;
+    }
+
+    .youth-dashboard-v3 .yq-group-frog-gate.is-rung.is-rung-left {
+        left: 4%;
+    }
+
+    .youth-dashboard-v3 .yq-group-frog-gate.is-rung.is-rung-right {
+        right: 4%;
     }
 
     .youth-dashboard-v3 .yq-group-frog-gate-copy strong {

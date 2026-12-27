@@ -32,6 +32,7 @@ export function Participants() {
                 avatarImageUrl: null,
                 milestoneTier: r.milestoneTier,
                 milestoneColor: r.milestoneColor,
+                milestoneNumber: r.milestoneNumber,
               }
             : p,
         ),
@@ -57,6 +58,7 @@ export function Participants() {
                 avatarImageUrl: r.avatarImageUrl,
                 milestoneTier: r.milestoneTier,
                 milestoneColor: r.milestoneColor,
+                milestoneNumber: r.milestoneNumber,
               }
             : p,
         ),
@@ -94,6 +96,7 @@ export function Participants() {
                 imageUrl={p.avatarImageUrl}
                 tier={p.milestoneTier}
                 color={p.milestoneColor}
+                milestoneCount={Number(p.milestoneNumber ?? 0)}
                 size="md"
               />
               <strong>{p.gamertag}</strong>

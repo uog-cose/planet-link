@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { api } from "../api";
 import { avatarAsset } from "./QuestArt";
+import { MilestoneAvatar } from "./MilestoneAvatar";
 import { useToast } from "./ToastProvider";
 const avatarOptions = [
   "alex",
@@ -29,12 +30,16 @@ const avatarOptions = [
 ];
 export function AvatarPicker({
   value,
+  tier,
+  color,
+  milestoneCount,
   onSaved,
   compact = false,
 }: {
   value: string;
   tier?: string;
   color?: string;
+  milestoneCount?: number;
   onSaved: (x: any) => void;
   compact?: boolean;
 }) {
@@ -62,7 +67,13 @@ export function AvatarPicker({
   return (
     <div className="avatar-picker-youth avatar-picker-compact">
       <div className="avatar-current-row">
-        <img src={avatarAsset(value || "alex")} alt="" width={64} height={64} />
+        <MilestoneAvatar
+          avatar={value || "alex"}
+          tier={tier}
+          color={color}
+          milestoneCount={milestoneCount}
+          size="md"
+        />
         <div>
           <strong>{t("profilePictureTitle")}</strong>
           <small>{t("profilePictureHelp")}</small>

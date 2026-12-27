@@ -102,6 +102,7 @@ export function Explorer() {
                 value={data.profile.avatar}
                 tier={data.profile.milestoneTier}
                 color={data.profile.milestoneColor}
+                milestoneCount={Number(data.profile.milestoneNumber ?? 0)}
                 onSaved={(r: any) =>
                   updateDashboardData((prev: any) =>
                     prev?.profile
@@ -116,6 +117,8 @@ export function Explorer() {
                               r.milestoneTier || prev.profile.milestoneTier,
                             milestoneColor:
                               r.milestoneColor || prev.profile.milestoneColor,
+                            milestoneNumber:
+                              r.milestoneNumber ?? prev.profile.milestoneNumber,
                           },
                         }
                       : prev,

@@ -775,6 +775,7 @@ export function Shell({
                   tier={youthProfile?.milestoneTier}
                   color={youthProfile?.milestoneColor}
                   level={youthProfile?.level}
+                  milestoneCount={Number(youthProfile?.milestoneNumber ?? 0)}
                   size="sm"
                 />
               </Link>

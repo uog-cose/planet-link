@@ -310,6 +310,7 @@ class ScratchClaim(models.Model):
     )
     award_name=models.CharField(max_length=120)
     award_type=models.CharField(max_length=20,default='other')
+    award_value=models.CharField(max_length=500,blank=True,default='')
     amount=models.PositiveIntegerField(default=0)
     claimed_at=models.DateTimeField(auto_now_add=True)
 
@@ -586,3 +587,87 @@ class PointAwardRequest(models.Model):
     reviewed_by=models.ForeignKey(User,on_delete=models.PROTECT,null=True,blank=True,related_name='reviewed_point_awards')
     created_at=models.DateTimeField(auto_now_add=True)
     reviewed_at=models.DateTimeField(null=True,blank=True)
+
+
+class LevelRung(models.Model):
+    """A configurable checkpoint between milestones on an individual or group track."""
+    name=models.CharField(max_length=120)
+    programme=models.ForeignKey(Programme,on_delete=models.CASCADE,related_name='level_rungs')
+    group=models.ForeignKey(Group,on_delete=models.CASCADE,null=True,blank=True,related_name='level_rungs')
+    reward=models.ForeignKey(Reward,on_delete=models.SET_NULL,null=True,blank=True,related_name='level_rungs')
+    xp=models.PositiveIntegerField()
+    bonus_xp=models.PositiveIntegerField(default=0)
+    active=models.BooleanField(default=True)
+    created_by=models.ForeignKey(User,on_delete=models.SET_NULL,null=True,blank=True,related_name='level_rungs_created')
+    updated_by=models.ForeignKey(User,on_delete=models.SET_NULL,null=True,blank=True,related_name='level_rungs_updated')
+    created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering=['xp','id']
+        indexes=[models.Index(fields=['programme','group','active'],name='core_lvlrung_pg_act_idx')]
+        constraints=[
+            models.CheckConstraint(condition=models.Q(xp__gt=0),name='level_rung_xp_positive'),
+            models.UniqueConstraint(fields=['programme','xp'],condition=models.Q(group__isnull=True),name='unique_individual_level_rung_xp'),
+            models.UniqueConstraint(fields=['programme','group','xp'],condition=models.Q(group__isnull=False),name='unique_group_level_rung_xp'),
+        ]
+
+
+class LevelRungUnlock(models.Model):
+    """Permanent record that a profile or group crossed a rung."""
+    rung=models.ForeignKey(LevelRung,on_delete=models.CASCADE,related_name='unlocks')
+    profile=models.ForeignKey(Profile,on_delete=models.CASCADE,null=True,blank=True,related_name='level_rung_unlocks')
+    group=models.ForeignKey(Group,on_delete=models.CASCADE,null=True,blank=True,related_name='level_rung_unlocks')
+    unlocked_at=models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes=[
+            models.Index(fields=['profile','rung'],name='core_lvlunlock_prof_rung_idx'),
+            models.Index(fields=['group','rung'],name='core_lvlunlock_grp_rung_idx'),
+        ]
+        constraints=[
+            models.CheckConstraint(
+                condition=(
+                    (models.Q(group__isnull=True) & models.Q(profile__isnull=False))
+                    | (models.Q(group__isnull=False) & models.Q(profile__isnull=True))
+                ),
+                name='level_rung_unlock_one_target',
+            ),
+            models.UniqueConstraint(fields=['rung','profile'],condition=models.Q(profile__isnull=False),name='unique_level_rung_profile_unlock'),
+            models.UniqueConstraint(fields=['rung','group'],condition=models.Q(group__isnull=False),name='unique_level_rung_group_unlock'),
+        ]
+
+
+class LevelAwardGrant(models.Model):
+    """Immutable snapshot of the award attached to one rung unlock."""
+    STATUS_CHOICES=[
+        ('credited','Credited'),('pending','Pending approval'),('approved','Approved'),
+        ('rejected','Rejected'),('fulfilled','Fulfilled'),
+    ]
+    rung=models.ForeignKey(LevelRung,on_delete=models.PROTECT,related_name='award_grants')
+    programme=models.ForeignKey(Programme,on_delete=models.CASCADE,related_name='level_award_grants')
+    profile=models.ForeignKey(Profile,on_delete=models.CASCADE,related_name='level_award_grants')
+    unlock=models.ForeignKey(LevelRungUnlock,on_delete=models.SET_NULL,null=True,blank=True,related_name='award_grants')
+    reward=models.ForeignKey(Reward,on_delete=models.SET_NULL,null=True,blank=True,related_name='level_award_grants')
+    reward_name=models.CharField(max_length=120,blank=True)
+    award_name=models.CharField(max_length=120)
+    award_type=models.CharField(max_length=20,default='xp')
+    award_value=models.CharField(max_length=500,blank=True)
+    amount=models.PositiveIntegerField(default=0)
+    quantity=models.PositiveIntegerField(default=1)
+    status=models.CharField(max_length=20,choices=STATUS_CHOICES,default='pending')
+    reviewed_by=models.ForeignKey(User,on_delete=models.SET_NULL,null=True,blank=True,related_name='level_award_grants_reviewed')
+    reviewed_at=models.DateTimeField(null=True,blank=True)
+    rejection_reason=models.CharField(max_length=500,blank=True,default='')
+    fulfilled_by=models.ForeignKey(User,on_delete=models.SET_NULL,null=True,blank=True,related_name='level_award_grants_fulfilled')
+    fulfilled_at=models.DateTimeField(null=True,blank=True)
+    created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering=['-created_at','-id']
+        indexes=[
+            models.Index(fields=['programme','status'],name='core_lvlgrant_pg_status_idx'),
+            models.Index(fields=['profile','status'],name='core_lvlgrant_pr_status_idx'),
+        ]
+        constraints=[models.UniqueConstraint(fields=['rung','profile'],name='unique_level_award_grant_rung_profile')]

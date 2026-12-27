@@ -39,6 +39,7 @@ export type DashboardProfile = {
   avatarImageUrl?: string | null;
   milestoneTier: string;
   milestoneColor: string;
+  milestoneNumber?: number;
   currentXp: number;
   lifetimeXp: number;
   level: number;
