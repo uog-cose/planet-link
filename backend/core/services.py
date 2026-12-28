@@ -48,12 +48,30 @@ def programme_progress_for(profile, programme, *, lock=False):
     return progress
 
 
+def notification_target_url(profile, url):
+    """Return the relevant in-app page for a notification, or '' when none exists."""
+    raw = str(url or '').strip()
+    if not raw:
+        return ''
+    if not raw.startswith('/') or raw.startswith('//'):
+        return ''
+    if getattr(profile, 'role', '') == 'youth':
+        if raw == '/challenges':
+            raw = '/games'
+        elif raw.startswith('/challenges?'):
+            raw = '/games?' + raw.split('?', 1)[1]
+    # The notifications list is not a destination for an individual alert.
+    if raw.split('?', 1)[0].rstrip('/') in {'/notification', '/notifications'}:
+        return ''
+    return raw
+
+
 def _push_payload(notification):
     return json.dumps({
         'title': notification.title,
         'body': notification.body,
         'kind': notification.kind,
-        'url': notification.url or '/notifications',
+        'url': notification_target_url(notification.profile, notification.url),
         'notificationId': notification.id,
         'icon': '/icon-192.png',
         'badge': '/icon-192.png',
@@ -91,7 +109,7 @@ def send_push(notification):
             logger.exception('Unexpected push delivery failure for subscription %s', sub.id)
 
 
-def create_notification(*, profile, title, body, kind='info', url='/notifications'):
+def create_notification(*, profile, title, body, kind='info', url=''):
     """Create the in-app notification and optionally deliver it to the phone.
 
     notifications_opt_in is the master preference. push_notifications_opt_in
@@ -144,7 +162,7 @@ def fresh_reward_inventory(reward):
     return inventory
 
 
-def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, notify=True, programme=None):
+def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, notify=True, programme=None, evaluate_rungs=True):
     """Award XP against one programme ledger without leaking totals across memberships."""
     amount = int(round(amount * float(group_multiplier)))
     if amount == 0:
@@ -196,6 +214,9 @@ def award_xp(*, target, actor, amount, source, reason, group_multiplier=1.0, not
                     )
                     if created:
                         unlocked_group_tiers.append((group, unlock))
+        if evaluate_rungs and amount > 0:
+            from .progression import evaluate_level_rungs
+            evaluate_level_rungs(target, programme, actor=actor, notify=notify)
     if notify:
         create_notification(profile=target, title=f'{amount:+d} XP', body=str(reason)[:300], kind='penalty' if amount < 0 else 'xp', url='/')
     if notify:

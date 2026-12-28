@@ -4,6 +4,12 @@ from asgiref.sync import sync_to_async
 from django.http import StreamingHttpResponse
 from django.views.decorators.http import require_GET
 from django.db import transaction
+from core.services import notification_target_url
+
+def _notification_url(profile, url):
+    """Map legacy notification routes to the current role-specific pages."""
+    return notification_target_url(profile, url)
+
 
 @require_http_methods(["GET", "POST", "DELETE"])
 @auth_required
@@ -22,7 +28,10 @@ def notifications(request):
         p.notifications.all().delete()
         return ok({'items':[],'retentionDays':days,'optIn':True})
     if request.method == "POST": p.notifications.filter(read=False).update(read=True)
-    return ok({"items": list(p.notifications.order_by("-created_at").values("id", "title", "body", "kind", "url", "read", "created_at")),"retentionDays":days,'optIn':True})
+    items = list(p.notifications.order_by("-created_at").values("id", "title", "body", "kind", "url", "read", "created_at"))
+    for item in items:
+        item['url'] = _notification_url(p, item.get('url'))
+    return ok({"items": items,"retentionDays":days,'optIn':True})
 
 @require_http_methods(["GET"])
 @auth_required
@@ -32,6 +41,8 @@ def notification_pending_popups(request):
         return ok({"items":[]})
     kinds={"xp","penalty","reward","achievement","level","attendance","skill","game","approval","group","help"}
     items=list(p.notifications.filter(popup_delivered_at__isnull=True,kind__in=kinds).order_by("created_at","id")[:50].values("id","title","body","kind","url","created_at"))
+    for item in items:
+        item['url'] = _notification_url(p, item.get('url'))
     return ok({"items":items})
 
 @require_http_methods(["POST"])
@@ -48,6 +59,8 @@ def notification_popup_delivered(request):
     with transaction.atomic():
         qs=p.notifications.select_for_update().filter(id__in=ids,popup_delivered_at__isnull=True)
         claimed_items=list(qs.order_by('created_at','id').values('id','title','body','kind','url','created_at'))
+        for item in claimed_items:
+            item['url'] = _notification_url(p, item.get('url'))
         claimed=[int(x['id']) for x in claimed_items]
         if claimed:
             p.notifications.filter(id__in=claimed,popup_delivered_at__isnull=True).update(popup_delivered_at=timezone.now())
@@ -164,7 +177,16 @@ async def notification_events(request):
     """
     from .common import profile_for
     from core.notification_events import subscribe, unsubscribe
-    profile = await sync_to_async(profile_for)(request)
+    from django.db import close_old_connections
+
+    @sync_to_async
+    def current_profile():
+        try:
+            return profile_for(request)
+        finally:
+            close_old_connections()
+
+    profile = await current_profile()
     if not profile:
         response = StreamingHttpResponse(iter(["event: auth-required\ndata: {}\n\n"]), content_type="text/event-stream")
         response["Cache-Control"] = "no-store"
@@ -177,11 +199,14 @@ async def notification_events(request):
 
     @sync_to_async
     def get_pending(ids=None):
-        kinds = {"xp", "penalty", "reward", "achievement", "level", "attendance", "skill", "game", "approval", "group", "help"}
-        qs = Notification.objects.filter(profile_id=profile_id, popup_delivered_at__isnull=True, kind__in=kinds)
-        if ids:
-            qs = qs.filter(id__in=ids)
-        return list(qs.order_by("created_at", "id")[:50].values("id", "title", "body", "kind", "url", "created_at"))
+        try:
+            kinds = {"xp", "penalty", "reward", "achievement", "level", "attendance", "skill", "game", "approval", "group", "help"}
+            qs = Notification.objects.filter(profile_id=profile_id, popup_delivered_at__isnull=True, kind__in=kinds)
+            if ids:
+                qs = qs.filter(id__in=ids)
+            return list(qs.order_by("created_at", "id")[:50].values("id", "title", "body", "kind", "url", "created_at"))
+        finally:
+            close_old_connections()
 
     def serialize(items):
         for item in items:

@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
 import {
   Bell,
   CheckCircle2,
@@ -11,6 +12,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "../api";
+import { notificationTargetUrl } from "../utils/notificationUrl";
+import { onIdle } from "../utils/idle";
 import { Pill } from "./ui";
 
 type Notice = {
@@ -28,6 +31,7 @@ export function NotificationBell({
 }: {
   label?: string;
 }) {
+  const navigate = useNavigate();
   const [count, setCount] = useState(0),
     [open, setOpen] = useState(false),
     [closing, setClosing] = useState(false),
@@ -71,7 +75,7 @@ export function NotificationBell({
           inFlight = false;
         });
     };
-    void loadCount();
+    let cancelInitial = onIdle(loadCount, 900);
     const reconcile = window.setInterval(() => {
       if (document.visibilityState !== "hidden") loadCount();
     }, 60000);
@@ -85,11 +89,19 @@ export function NotificationBell({
     window.addEventListener("yq-notifications-read", onRead);
     return () => {
       alive = false;
+      cancelInitial();
       window.clearInterval(reconcile);
       window.removeEventListener("yq-notification-received", onReceived);
       window.removeEventListener("yq-notifications-read", onRead);
     };
   }, [open]);
+  const openNotice = (notice: Notice) => {
+    if (notice.clearing) return;
+    const target = notificationTargetUrl(notice.url);
+    setOpen(false);
+    setClosing(false);
+    if (target) navigate(target);
+  };
   const openPanel = () => {
     setClosing(false);
     setOpen(true);
@@ -203,14 +215,21 @@ export function NotificationBell({
                       className={`notification-panel-item ${x.read ? "" : "unread"} ${x.clearing ? "clearing" : ""}`}
                       key={x.id}
                     >
-                      <span className="notification-panel-icon">
-                        {icon(x.kind)}
-                      </span>
-                      <div className="notification-panel-copy">
-                        <strong>{x.title}</strong>
-                        <span>{x.body}</span>
-                        <small>{new Date(x.created_at).toLocaleString()}</small>
-                      </div>
+                      <button
+                        type="button"
+                        className="notification-panel-main"
+                        onClick={() => openNotice(x)}
+                        aria-label={`Open notification: ${x.title}`}
+                      >
+                        <span className="notification-panel-icon">
+                          {icon(x.kind)}
+                        </span>
+                        <span className="notification-panel-copy">
+                          <strong>{x.title}</strong>
+                          <span>{x.body}</span>
+                          <small>{new Date(x.created_at).toLocaleString()}</small>
+                        </span>
+                      </button>
                       <Pill>{x.kind}</Pill>
                       <button
                         type="button"

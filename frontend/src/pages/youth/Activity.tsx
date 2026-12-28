@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api } from "../../api";
+import { useState } from "react";
+import { useDashboardData } from "../../hooks/useDashboardData";
 import { Card } from "../../components/ui";
 import { EmptyCard } from "../../components/EmptyCard";
 import { Loading } from "../../components/feedback/Loading";
@@ -20,13 +20,8 @@ type ActivityTab = {
 };
 
 export function Activity() {
-  const [data, setData] = useState<any>(null);
+  const { data } = useDashboardData();
   const [tab, setTab] = useState("xp");
-  useEffect(() => {
-    api<any>("/dashboard/")
-      .then(setData)
-      .catch(() => setData({}));
-  }, []);
   if (!data) return <Loading />;
   const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const withinWeek = (row: any) => {
@@ -130,12 +125,19 @@ export function Activity() {
                         x.claimed_at ||
                         x.completed_at,
                     ).toLocaleString()}
+                    {current.key === "games" && x.raw_score != null
+                      ? ` · ${Number(x.raw_score)} ${x.score_unit || "score"}`
+                      : ""}
                   </span>
                 </div>
                 {current.key === "attendance" ? (
                   <b>Checked in</b>
                 ) : current.key === "games" ? (
-                  <b>+{Number(x.xp_awarded || 0)} XP</b>
+                  Number(x.xp_awarded || 0) > 0 ? (
+                    <b>+{Number(x.xp_awarded)} XP awarded</b>
+                  ) : (
+                    <b>{Number(x.attempt_xp || 0)} XP scored</b>
+                  )
                 ) : (
                   x.amount !== undefined && (
                     <b>

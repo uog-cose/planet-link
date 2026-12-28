@@ -8,6 +8,7 @@ export function MilestoneAvatar({
   color,
   size = "md",
   level = 1,
+  milestoneCount,
   showLevel = true,
 }: {
   avatar?: string;
@@ -16,16 +17,26 @@ export function MilestoneAvatar({
   color?: string;
   size?: "sm" | "md" | "lg";
   level?: number;
+  milestoneCount?: number;
   showLevel?: boolean;
 }) {
   const name = avatar;
   const px = size === "sm" ? 44 : size === "lg" ? 82 : 64;
   const safeLevel = Math.max(1, Number(level) || 1);
+  const hasMilestoneCount = typeof milestoneCount === "number";
+  const safeMilestoneCount = hasMilestoneCount
+    ? Math.max(0, Math.round(Number(milestoneCount) || 0))
+    : 0;
+  const badgeValue = hasMilestoneCount ? safeMilestoneCount : safeLevel;
+  const badgeLabel = hasMilestoneCount
+    ? `${safeMilestoneCount} milestone${safeMilestoneCount === 1 ? "" : "s"} completed`
+    : `Level ${safeLevel}`;
+  const showBadge = hasMilestoneCount || showLevel;
   const [failed, setFailed] = useState(false);
   return (
     <div
       className={`milestone-avatar size-${size}`}
-      title={showLevel ? `Level ${safeLevel}` : undefined}
+      title={showBadge ? badgeLabel : undefined}
     >
       <div
         className={`avatar-ring tier-${tier || "grey"}`}
@@ -52,7 +63,11 @@ export function MilestoneAvatar({
             />
           )}
         </div>
-        {showLevel && <span className="avatar-level">{safeLevel}</span>}
+        {showBadge && (
+          <span className="avatar-level" aria-label={badgeLabel}>
+            {badgeValue}
+          </span>
+        )}
       </div>
     </div>
   );

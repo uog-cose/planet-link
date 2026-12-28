@@ -15,6 +15,16 @@ The migration adds group membership history, group scoring policy history, the X
 
 The previous system did not retain effective-dated group membership history, so the migration deliberately does not attribute old individual XP transactions to today's groups. Weekly/monthly contribution-based rankings begin accumulating after this migration.
 
+## Public TV board
+
+`/public` is built for an unattended TV, and its code lives in `frontend/src/pages/public/` (`Public.tsx` plus `board/`).
+
+- On landscape screens at least 1200x650 the board is one fixed screen that never scrolls, and everything scales with the screen size. On smaller or portrait screens the panels stack and the page scrolls as normal.
+- The only control is the programme filter. It is hidden when there is only one programme. The chosen programme is kept in the URL and in local storage, so a TV that restarts at `/public` returns to it.
+- Nothing needs clicking. The group race steps through this week, this month and all time every 10 seconds, and the right-hand panel steps through rising stars, challenges, check-ins and (with a map link) the next event every 12 seconds. Which panels appear still follows the programme's public visibility settings.
+- Colours come from the programme theme (`nav` and `warm`). Fonts are self-hosted through Fontsource, so the TV does not call out to Google Fonts.
+- The board retries by itself if the server cannot be reached, refreshes every 90 seconds as a safety net, and shows "Reconnecting" if an update fails.
+
 ## Remaining limitation
 
 The public board currently shows the active calendar week, active calendar month and overall leaderboard. Closed weekly/monthly leaderboard snapshots are not yet archived or selectable in the UI.

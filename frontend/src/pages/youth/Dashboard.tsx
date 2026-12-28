@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -17,19 +24,25 @@ import {
   CalendarCheck,
   Zap,
 } from "lucide-react";
-import { api } from "../../api";
+import { useDashboardData } from "../../hooks/useDashboardData";
 import { useLiveDashboard } from "../../hooks/useLiveDashboard";
 import { Card, Pill } from "../../components/ui";
 import { Loading } from "../../components/feedback/Loading";
 import { PointsQrCard } from "../../components/points/PointsQrCard";
 import { FrogMilestoneTrack } from "../../components/FrogMilestoneTrack";
-import { GroupFrogMilestoneTrack } from "../../components/GroupFrogMilestoneTrack";
-import { EventMap } from "../../components/EventMap";
+import {
+  GroupFrogMilestoneTrack,
+  GroupMemberAvatar,
+} from "../../components/GroupFrogMilestoneTrack";
 import { AttendanceAdventure } from "../../components/attendance/AttendanceAdventure";
 import { SkillTree } from "../../components/SkillTree";
 import { t } from "../../i18n";
 
-type D = any;
+const EventMap = lazy(() =>
+  import("../../components/EventMap").then((module) => ({
+    default: module.EventMap,
+  })),
+);
 
 function Countdown({
   until,
@@ -63,26 +76,35 @@ function Countdown({
 }
 
 export function YouthDashboard() {
-  const [data, setData] = useState<D | null>(null);
-  const [error, setError] = useState("");
+  const { data, error, refresh } = useDashboardData();
   const [offline, setOffline] = useState(!navigator.onLine);
   const [activeTheme, setActiveTheme] = useState<string>(
     () => document.documentElement.dataset.theme || "meadow",
   );
+  const [eventSection, setEventSection] = useState<HTMLElement | null>(null);
+  const [eventMapVisible, setEventMapVisible] = useState(false);
   const ready = useRef(false);
-  const refresh = useCallback(async () => {
-    try {
-      setError("");
-      setData(await api<D>("/dashboard/"));
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Unable to load your dashboard.",
-      );
-    }
-  }, []);
 
   useEffect(() => {
-    void refresh();
+    if (!eventSection || eventMapVisible) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setEventMapVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setEventMapVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "500px 0px" },
+    );
+    observer.observe(eventSection);
+    return () => observer.disconnect();
+  }, [eventSection, eventMapVisible]);
+
+  useEffect(() => {
     const on = () => setOffline(false),
       off = () => setOffline(true);
     window.addEventListener("online", on);
@@ -91,7 +113,7 @@ export function YouthDashboard() {
       window.removeEventListener("online", on);
       window.removeEventListener("offline", off);
     };
-  }, [refresh]);
+  }, []);
   useLiveDashboard("dashboard", refresh, undefined, Boolean(data));
 
   // React to Theme Studio previews immediately, and to the saved programme theme
@@ -256,6 +278,7 @@ export function YouthDashboard() {
         (a: any, b: any) => Number(a.xp || 0) - Number(b.xp || 0),
       )
     : [];
+  const teamMembers = Array.isArray(team?.members) ? team.members : [];
 
   return (
     <div
@@ -330,8 +353,7 @@ export function YouthDashboard() {
                 alt=""
               />
             )}
-            <span className="yq-kid-spark yq-kid-spark-one">
-            </span>
+            <span className="yq-kid-spark yq-kid-spark-one"></span>
             {/* <span className="yq-kid-spark yq-kid-spark-two">
               <Star size={18} />
             </span> */}
@@ -342,16 +364,40 @@ export function YouthDashboard() {
           <FrogMilestoneTrack
             currentXp={Number(data.profile?.currentXp ?? 0)}
             awards={Array.isArray(data.awards) ? data.awards : []}
+            rungs={Array.isArray(data.levelRungs) ? data.levelRungs : []}
+            avatar={data.profile?.avatar}
+            avatarImageUrl={data.profile?.avatarImageUrl}
+            playerName={firstName}
+            milestoneCount={Number(data.profile?.milestoneNumber ?? 0)}
+            milestoneColor={data.profile?.milestoneColor}
           />
           <article className="yq-kid-score-card yq-kid-score-team">
             <div className="yq-kid-score-top">
-              <span className="yq-kid-score-icon yq-kid-score-trophy">
-                <img src="/quest-media/themes/rewards/trophy.png" alt="" />
+              <span
+                className="yq-kid-score-icon yq-group-heading-icon"
+                aria-hidden="true"
+              >
+                {teamMembers.length > 0 ? (
+                  teamMembers
+                    .slice(0, 2)
+                    .map((member: any, index: number) => (
+                      <GroupMemberAvatar
+                        key={
+                          member.id ?? `${member.gamertag || "member"}-${index}`
+                        }
+                        member={member}
+                      />
+                    ))
+                ) : (
+                  <Users size={19} />
+                )}
               </span>
               <span className="yq-kid-chip">{team?.name || "Your team"}</span>
             </div>
             <strong className="yq-kid-big-number">
-              {teamAverageXp.toLocaleString(undefined, { maximumFractionDigits: 1 })}
+              {teamAverageXp.toLocaleString(undefined, {
+                maximumFractionDigits: 1,
+              })}
             </strong>
             {/* <p className="yq-kid-team-total">
               {teamXp.toLocaleString()} total group XP · {team?.eligibleMembers ?? 0} eligible players
@@ -384,6 +430,8 @@ export function YouthDashboard() {
               groupName={String(team?.name || "Your team")}
               currentXp={teamXp}
               milestones={teamMilestones}
+              members={teamMembers}
+              rungs={Array.isArray(team?.rungs) ? team.rungs : []}
             />
           </article>
         </section>
@@ -444,17 +492,46 @@ export function YouthDashboard() {
             )}
           </article>
 
-          <AttendanceAdventure
+          {/* <AttendanceAdventure
             assignedDays={data.onsiteAttendanceStreak?.assignedDays}
             last7={data.attendanceStats?.last7}
             attendanceHistory={data.activityTabs?.attendance || []}
             currentStreak={data.onsiteAttendanceStreak?.current ?? data.profile?.streak ?? 0}
             currentMultiplier={data.onsiteAttendanceStreak?.currentMultiplier ?? 1}
+            nextMilestone={data.onsiteAttendanceStreak?.nextMilestone ?? null}
+            milestoneWithinDays={data.onsiteAttendanceStreak?.milestoneWithinDays ?? null}
+            baseXp={data.onsiteAttendanceStreak?.baseXp ?? 0}
+            rules={data.onsiteAttendanceStreak?.rules}
             todayAttended={Boolean(data.onsiteAttendanceStreak?.hasAttendedToday)}
+          /> */}
+          <AttendanceAdventure
+            assignedDays={data.onsiteAttendanceStreak?.assignedDays}
+            last7={data.attendanceStats?.last7}
+            attendanceHistory={
+              data.attendanceHistory || data.activityTabs?.attendance || []
+            }
+            currentStreak={
+              data.onsiteAttendanceStreak?.current ?? data.profile?.streak ?? 0
+            }
+            currentMultiplier={
+              data.onsiteAttendanceStreak?.currentMultiplier ?? 1
+            }
+            nextMilestone={data.onsiteAttendanceStreak?.nextMilestone ?? null}
+            milestoneWithinDays={
+              data.onsiteAttendanceStreak?.milestoneWithinDays ?? null
+            }
+            baseXp={data.onsiteAttendanceStreak?.baseXp ?? 0}
+            rules={data.onsiteAttendanceStreak?.rules}
+            todayAttended={Boolean(
+              data.onsiteAttendanceStreak?.hasAttendedToday,
+            )}
+            assignedRewards={data.rewardCards ?? []}
+            avatar={data.profile?.avatar}
+            avatarImageUrl={data.profile?.avatarImageUrl}
           />
         </section>
 
-        <section className="yq-kid-event-row">
+        <section className="yq-kid-event-row" ref={setEventSection}>
           {event ? (
             <article className="yq-kid-panel">
               <div className="yq-kid-panel-heading">
@@ -482,18 +559,32 @@ export function YouthDashboard() {
                     : "Coming up soon — remember to scan the attendance QR code when you arrive to earn your onsite XP."}
                 </p>
               )}
-              <EventMap
-                value={event}
-                events={mapEvents}
-                onDirections={() =>
-                  event.directionsUrl &&
-                  window.open(
-                    event.directionsUrl,
-                    "_blank",
-                    "noopener,noreferrer",
-                  )
-                }
-              />
+              {eventMapVisible ? (
+                <Suspense
+                  fallback={
+                    <div className="yq-kid-map-placeholder" role="status">
+                      Loading map…
+                    </div>
+                  }
+                >
+                  <EventMap
+                    value={event}
+                    events={mapEvents}
+                    onDirections={() =>
+                      event.directionsUrl &&
+                      window.open(
+                        event.directionsUrl,
+                        "_blank",
+                        "noopener,noreferrer",
+                      )
+                    }
+                  />
+                </Suspense>
+              ) : (
+                <div className="yq-kid-map-placeholder" role="status">
+                  Loading map…
+                </div>
+              )}
             </article>
           ) : (
             <article className="yq-kid-panel yq-kid-event-empty">

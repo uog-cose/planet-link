@@ -25,7 +25,7 @@ from core.services import award_xp, attendance_streak_multiplier, scheduled_atte
 from core.models import (
     Attendance, AttendanceSession, AttendanceScheduleChange, AuditLog, Challenge, DrawingSubmission,
     Badge, Group, MapEvent, Notification, Profile, ProfileBadge, ProfileSkill, Programme, ProgrammeMembership,
-    RefreshToken, Reward, RewardAssignment, ScratchClaim, Skill, SkillMilestone, XPTransaction, EventCheckIn, PasswordResetQr, PointsQrToken, GameAssignment, GameAttempt, PointAwardRequest, PublicPointRequest, PushSubscription, SkillAssignment, RewardFulfillment, NotificationSound, DailyLogin, LoginStreakAward, GroupMembership, GroupXPContribution, GroupScoringPolicyHistory, ProgrammeMemberProgress,
+    RefreshToken, Reward, RewardAssignment, ScratchClaim, Skill, SkillMilestone, XPTransaction, EventCheckIn, PasswordResetQr, PointsQrToken, GameAssignment, GameAttempt, PointAwardRequest, PublicPointRequest, PushSubscription, SkillAssignment, RewardFulfillment, NotificationSound, DailyLogin, LoginStreakAward, GroupMembership, GroupXPContribution, GroupScoringPolicyHistory, ProgrammeMemberProgress, LevelRung, LevelRungUnlock, LevelAwardGrant,
 )
 
 REFRESH_COOKIE = "yq_refresh"
@@ -250,6 +250,14 @@ def milestone_tier(profile, programme=None):
     milestones=[x for x in (programme.milestones if programme and isinstance(programme.milestones,list) else []) if isinstance(x,dict) and str(x.get('tier','')).strip()]
     reached=sorted([x for x in milestones if xp >= int(x.get('xp',0) or 0)], key=lambda x:int(x.get('xp',0) or 0))
     return str(reached[-1].get('tier','grey')) if reached else 'grey'
+
+def milestone_number(profile, programme=None):
+    programme = programme or (profile.programme if profile and profile.programme_id else None)
+    progress = ProgrammeMemberProgress.objects.filter(profile=profile, programme=programme).first() if profile and programme else None
+    xp = progress.lifetime_xp if progress else (0 if programme else profile.lifetime_xp)
+    milestones=[x for x in (programme.milestones if programme and isinstance(programme.milestones,list) else []) if isinstance(x,dict) and str(x.get('tier','')).strip()]
+    reached=[x for x in milestones if xp >= int(x.get('xp',0) or 0)]
+    return len(reached)
 
 def event_summary(programme, include_map=True):
     if not programme: return {'lastEvent':None,'currentEvent':None,'nextEvent':None}

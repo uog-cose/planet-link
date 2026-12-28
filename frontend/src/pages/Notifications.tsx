@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { notificationTargetUrl } from "../utils/notificationUrl";
 import { Card, Button, Pill } from "../components/ui";
 
 type Notice = {
@@ -158,7 +159,8 @@ export function Notifications() {
                 type="button"
                 className="notification-card-main"
                 onClick={() => {
-                  if (x.url) navigate(x.url);
+                  const target = notificationTargetUrl(x.url);
+                  if (target) navigate(target);
                 }}
                 aria-label={`Open notification: ${x.title}`}
               >

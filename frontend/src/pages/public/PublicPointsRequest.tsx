@@ -207,7 +207,8 @@ export function PublicPointsRequest() {
         </form>
         <p className="public-points-privacy">
           <UserRound size={15} /> Your email is shared with the Youth Quest
-          youth worker team so they can follow up about your feedback. It does not create an account.
+          youth worker team so they can follow up about your feedback. It is
+          removed once they review your feedback and does not create an account.
         </p>
       </Card>
     </div>

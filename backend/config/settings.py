@@ -1,4 +1,6 @@
 
+import os
+
 from pathlib import Path
 from core.config import CONFIG
 
@@ -92,7 +94,16 @@ elif CONFIG.db_engine == 'postgres':
             'PASSWORD': CONFIG.db_password,
             'HOST': CONFIG.db_host,
             'PORT': CONFIG.db_port,
-            'CONN_MAX_AGE': 60,
+            # Dev runserver creates a thread per request; persistent connections
+            # leak across those threads and exhaust Postgres max_connections.
+            # Keep persistence for production (or when explicitly configured).
+            'CONN_MAX_AGE': int(
+                os.getenv(
+                    'DB_CONN_MAX_AGE',
+                    '60' if CONFIG.env == 'prod' else '0',
+                )
+            ),
+            'CONN_HEALTH_CHECKS': True,
         }
     }
 

@@ -1,4 +1,4 @@
-const CACHE = "yq-static-v19";
+const CACHE = "yq-static-v20";
 const STATIC = [
   "/",
   "/manifest.webmanifest",
@@ -82,21 +82,35 @@ self.addEventListener("pushsubscriptionchange", (event) => {
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = event.notification.data?.url || "/";
+  const url = String(event.notification.data?.url || "").trim();
   event.waitUntil(
     clients
       .matchAll({ type: "window", includeUncontrolled: true })
       .then((list) => {
         for (const client of list) {
           if ("focus" in client) {
-            client.navigate(url);
+            if (url) client.navigate(url);
             return client.focus();
           }
         }
-        return clients.openWindow(url);
+        return clients.openWindow(url || "/");
       }),
   );
 });
+async function cacheFirst(req) {
+  const cached = await caches.match(req);
+  if (cached) return cached;
+  const res = await fetch(req);
+  if (res && res.ok && res.status === 200 && res.type !== "opaque") {
+    const copy = res.clone();
+    caches
+      .open(CACHE)
+      .then((cache) => cache.put(req, copy))
+      .catch(() => {});
+  }
+  return res;
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
@@ -107,6 +121,12 @@ self.addEventListener("fetch", (event) => {
     url.pathname === "/sw.js"
   )
     return;
+  // Vite fingerprints every production asset filename, so cache-first is safe
+  // and makes repeat page loads immediate without waiting for the network.
+  if (url.pathname.startsWith("/assets/")) {
+    event.respondWith(cacheFirst(req));
+    return;
+  }
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req)

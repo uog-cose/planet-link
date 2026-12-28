@@ -57,6 +57,12 @@ export function AdminConfig() {
   const [restoreDate, setRestoreDate] = useState("");
   const [restoreReason, setRestoreReason] = useState("");
   const [restoreMessage, setRestoreMessage] = useState("");
+  const [rungs, setRungs] = useState<any[]>([]);
+  const [deletedRungIds, setDeletedRungIds] = useState<number[]>([]);
+  const [rungMsg, setRungMsg] = useState("");
+  const [rungBusy, setRungBusy] = useState(false);
+  const rungSnapshotRef = useRef<Record<number, string>>({});
+  const tempRungIdRef = useRef(-1);
 
   const initialSnapshot = useRef("");
   const [confirm, setConfirm] = useState<null | {
@@ -92,6 +98,135 @@ export function AdminConfig() {
     if (!p?.id) return;
     api<any>("/attendance/schedule/").then(setAttendanceTargets).catch(() => setAttendanceTargets(null));
   }, [p?.id]);
+
+  function rungPayload(row: any) {
+    return {
+      programmeId: p?.id,
+      groupId: "individual",
+      name: String(row.name || "").trim(),
+      xp: Number(row.xp),
+      bonusXp: Number(row.bonusXp || 0),
+      rewardId: row.rewardId ? Number(row.rewardId) : null,
+      active: row.active !== false,
+    };
+  }
+
+  function rungSignature(row: any) {
+    return JSON.stringify(rungPayload(row));
+  }
+
+  async function loadRungs(programmeId: number) {
+    setRungMsg("");
+    try {
+      const r = await api<any>(
+        `/level-rungs/?programmeId=${programmeId}&groupId=individual`,
+      );
+      const items = Array.isArray(r.items) ? r.items : [];
+      setRungs(items);
+      setDeletedRungIds([]);
+      rungSnapshotRef.current = Object.fromEntries(
+        items
+          .filter((item: any) => item?.id != null)
+          .map((item: any) => [item.id, rungSignature(item)]),
+      );
+    } catch (e) {
+      setRungMsg(e instanceof Error ? e.message : t("errorBody"));
+    }
+  }
+
+  useEffect(() => {
+    if (p?.id) loadRungs(p.id);
+  }, [p?.id]);
+
+  function addRungRow() {
+    const tempId = tempRungIdRef.current--;
+    setRungs((prev) => [
+      ...prev,
+      {
+        id: null,
+        _tempId: tempId,
+        name: "",
+        xp: "",
+        bonusXp: 0,
+        rewardId: null,
+        active: true,
+      },
+    ]);
+  }
+
+  function updateRungRow(key: number, patch: Record<string, any>) {
+    setRungs((prev) =>
+      prev.map((item) =>
+        (item.id ?? item._tempId) === key ? { ...item, ...patch } : item,
+      ),
+    );
+  }
+
+  function removeRungRow(row: any) {
+    const key = row.id ?? row._tempId;
+    if (row.id != null) {
+      setDeletedRungIds((prev) =>
+        prev.includes(row.id) ? prev : [...prev, row.id],
+      );
+    }
+    setRungs((prev) =>
+      prev.filter((item) => (item.id ?? item._tempId) !== key),
+    );
+  }
+
+  async function saveRungs() {
+    if (!p?.id || rungBusy) return;
+    const rows = rungs.filter(
+      (row) =>
+        row.id != null ||
+        String(row.name || "").trim() ||
+        String(row.xp ?? "") !== "",
+    );
+    for (const row of rows) {
+      if (!String(row.name || "").trim()) {
+        setRungMsg("Each level rung needs a name.");
+        return;
+      }
+      const xp = Number(row.xp);
+      if (!Number.isFinite(xp) || xp < 1) {
+        setRungMsg("Each level rung needs a positive XP threshold.");
+        return;
+      }
+    }
+    setRungBusy(true);
+    setRungMsg("");
+    let mutated = false;
+    try {
+      for (const id of deletedRungIds) {
+        await api<any>(`/level-rungs/${id}/`, { method: "DELETE" });
+        mutated = true;
+      }
+      for (const row of rows) {
+        if (row.id != null) {
+          if (rungSignature(row) === rungSnapshotRef.current[row.id]) continue;
+          await api<any>(`/level-rungs/${row.id}/`, {
+            method: "PATCH",
+            body: JSON.stringify(rungPayload(row)),
+          });
+          mutated = true;
+        } else {
+          await api<any>("/level-rungs/", {
+            method: "POST",
+            body: JSON.stringify(rungPayload(row)),
+          });
+          mutated = true;
+        }
+      }
+      await loadRungs(p.id);
+      setRungMsg("Rungs saved.");
+    } catch (e) {
+      const message = e instanceof Error ? e.message : t("errorBody");
+      if (mutated) await loadRungs(p.id).catch(() => undefined);
+      setRungMsg(message);
+    } finally {
+      setRungBusy(false);
+    }
+  }
 
   async function restoreAttendance() {
     setRestoreMessage("");
@@ -136,7 +271,6 @@ export function AdminConfig() {
           notification_retention_days: Number(
             p.notification_retention_days || 30,
           ),
-          public_config: p.public_config || {},
           active: p.active !== false,
           status: p.status || (p.active === false ? "inactive" : "active"),
           public_enabled: p.public_enabled !== false,
@@ -846,6 +980,120 @@ export function AdminConfig() {
               {t("saveChanges")}
             </Button>
           </div>
+              <div className="section-head" style={{ marginTop: 24 }}>
+                <div>
+                  <h3>Level rungs</h3>
+                  <p className="muted">
+                    Add checkpoints between milestones on the individual track.
+                    Rungs unlock automatically when a young person reaches their
+                    XP threshold.
+                  </p>
+                </div>
+                <Button variant="secondary" icon={Plus} onClick={addRungRow}>
+                  Add rung
+                </Button>
+              </div>
+              {rungMsg && (
+                <p className="muted" role="status">{rungMsg}</p>
+              )}
+              {rungs.length === 0 ? (
+                <p className="muted">No level rungs configured yet.</p>
+              ) : (
+                rungs.map((rung: any) => {
+                  const key = rung.id ?? rung._tempId;
+                  return (
+                    <div
+                      className="milestone-editor programme-milestone-editor"
+                      key={key}
+                    >
+                      <label>
+                        Rung name
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={rung.name || ""}
+                          onChange={(e) =>
+                            updateRungRow(key, { name: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        XP threshold
+                        <input
+                          type="number"
+                          min="1"
+                          max="100000000"
+                          value={rung.xp ?? ""}
+                          onChange={(e) =>
+                            updateRungRow(key, {
+                              xp:
+                                e.target.value === ""
+                                  ? ""
+                                  : Number(e.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Bonus XP
+                        <input
+                          type="number"
+                          min="0"
+                          max="100000"
+                          value={rung.bonusXp ?? 0}
+                          onChange={(e) =>
+                            updateRungRow(key, {
+                              bonusXp:
+                                e.target.value === ""
+                                  ? 0
+                                  : Number(e.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Reward
+                        <select
+                          value={rung.rewardId ?? ""}
+                          onChange={(e) =>
+                            updateRungRow(key, {
+                              rewardId: e.target.value
+                                ? Number(e.target.value)
+                                : null,
+                            })
+                          }
+                        >
+                          <option value="">No reward</option>
+                          {(p.rewards || []).map((reward: any) => (
+                            <option key={reward.id} value={reward.id}>
+                              {reward.name || "Unnamed reward"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <Toggle
+                        checked={rung.active !== false}
+                        onChange={(enabled) =>
+                          updateRungRow(key, { active: enabled })
+                        }
+                        label={rung.active === false ? "Inactive" : "Active"}
+                      />
+                      <Button
+                        variant="ghost"
+                        icon={Trash2}
+                        disabled={rungBusy}
+                        onClick={() => removeRungRow(rung)}
+                        aria-label="Remove rung"
+                      />
+                    </div>
+                  );
+                })
+              )}
+              <div className="config-save-row">
+                <Button icon={Save} disabled={rungBusy} onClick={saveRungs}>
+                  Save rungs
+                </Button>
+              </div>
         </CollapsibleCard>
 
         <CollapsibleCard

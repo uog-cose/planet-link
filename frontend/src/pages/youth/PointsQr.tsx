@@ -1,15 +1,9 @@
-import { useEffect, useState } from "react";
-import { api } from "../../api";
+import { useDashboardData } from "../../hooks/useDashboardData";
 import { PointsQrCard } from "../../components/points/PointsQrCard";
 import { Loading } from "../../components/feedback/Loading";
 export function PointsQr() {
-  const [data, setData] = useState<any>(null);
-  useEffect(() => {
-    api<any>("/dashboard/")
-      .then(setData)
-      .catch(() => setData(null));
-  }, []);
-  if (!data) return <Loading />;
+  const { data } = useDashboardData();
+  if (!data?.profile) return <Loading />;
   return (
     <div className="page">
       <div className="page-title">
