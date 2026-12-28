@@ -2,18 +2,24 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   CheckCircle2,
+  ChevronUp,
   Clock,
+  Clock3,
   Gamepad2,
   LoaderCircle,
   LockKeyhole,
   Play,
+  RotateCcw,
   Search,
+  Trophy,
+  Flag,
 } from "lucide-react";
 import { api } from "../../api";
 import { useLiveDashboard } from "../../hooks/useLiveDashboard";
-import { Card, Pill } from "../../components/ui";
+import { Button, Card, Pill } from "../../components/ui";
 import { EmptyCard } from "../../components/EmptyCard";
 import { QuestArt } from "../../components/QuestArt";
+import { GameSession } from "./BenchmarkGame";
 
 function gameArtKind(c: any) {
   if (c.kind === "drawing") return "drawing";
@@ -54,12 +60,21 @@ function Countdown({ until }: { until?: string | null }) {
   return r ? <Pill icon={Clock}>{r}</Pill> : null;
 }
 
+function formatGameDate(value?: string | null) {
+  if (!value) return "";
+  return new Date(value).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}
+
 export function Challenges() {
   const [items, setItems] = useState<any[]>([]),
     [query, setQuery] = useState(""),
     [filter, setFilter] = useState("all");
   const [gamesLoading, setGamesLoading] = useState(true);
   const [gamesError, setGamesError] = useState("");
+  const [expandedId, setExpandedId] = useState<number | null>(null);
 
   const load = useCallback(() => {
     setGamesError("");
@@ -91,6 +106,30 @@ export function Challenges() {
     setGamesLoading(true);
     void load();
   };
+
+  const finishGame = useCallback(
+    (assignmentId: number) => {
+      // Use the API to finish the game assignment
+      api<any>("/games/finish/", {
+        method: "POST",
+        body: JSON.stringify({ assignmentId }),
+      })
+        .then(() => void load())
+        .catch((e) => setGamesError((e as Error).message));
+    },
+    [load],
+  );
+
+  const updateItem = useCallback(
+    (assignmentId: number, patch: Record<string, unknown>) => {
+      setItems((prev) =>
+        prev.map((item) =>
+          item.assignmentId === assignmentId ? { ...item, ...patch } : item,
+        ),
+      );
+    },
+    [],
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -194,79 +233,196 @@ export function Challenges() {
                 const typeLabel = String(
                   c.gameType || c.shape || "challenge",
                 ).replace(/_/g, " ");
-                const destination =
-                  c.kind === "drawing"
-                    ? `/drawings?assignmentId=${c.assignmentId}`
-                    : `/games/${c.assignmentId}`;
+                const destination = `/drawings?assignmentId=${c.assignmentId}`;
+                const deadline = c.due_at || c.endAt;
+                const roundsLeft =
+                  typeof c.attemptsRemaining === "number"
+                    ? c.attemptsRemaining
+                    : null;
+                const attemptsUsed = Number(c.attemptsUsed ?? 0);
+                const isExpanded = expandedId === c.assignmentId;
+                const toggle = () =>
+                  setExpandedId((current) =>
+                    current === c.assignmentId ? null : c.assignmentId,
+                  );
                 return (
-                  <Link
+                  <div
                     key={c.id}
-                    className="game-card-link"
-                    to={destination}
-                    aria-label={`Open ${c.title}`}
+                    className={`game-card-shell ${isExpanded ? "is-expanded" : ""}`}
                   >
                     <Card
-                      className={`challenge-row game-card lifecycle-${c.status}`}
+                      className={`challenge-row game-card lifecycle-${c.status} ${isExpanded ? "is-expanded" : ""}`}
                     >
-                      <div className="game-card-art">
-                        {c.gameConfig?.art ? (
-                          <img src={c.gameConfig.art} alt="" loading="lazy" />
-                        ) : (
-                          <QuestArt kind={gameArtKind(c)} alt="" />
-                        )}
-                      </div>
-                      <div className="game-card-body">
-                        <div className="game-card-tags">
-                          <Pill>{typeLabel}</Pill>
-                          {c.status === "upcoming" ? (
-                            <Countdown until={c.startAt} />
-                          ) : c.status === "live" ? (
-                            <Countdown until={c.endAt} />
-                          ) : null}
+                      <div
+                        className="game-card-toggle"
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? "Collapse" : "Open"} ${c.title}`}
+                        onClick={toggle}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            toggle();
+                          }
+                        }}
+                      >
+                        <div className="game-card-art">
+                          {c.gameConfig?.art ? (
+                            <img
+                              src={c.gameConfig.art}
+                              alt=""
+                              loading="lazy"
+                            />
+                          ) : (
+                            <QuestArt kind={gameArtKind(c)} alt="" />
+                          )}
                         </div>
-                        <h3>{c.title}</h3>
-                        {c.description && <p>{c.description}</p>}
-                        <div className="game-card-footer">
-                          <div className="game-card-info">
-                            {c.kind === "drawing" &&
-                              c.status !== "completed" && (
+                        <div className="game-card-body">
+                          <div className="game-card-tags">
+                            <Pill>{typeLabel}</Pill>
+                            {Number(c.xp_reward || 0) > 0 && (
+                              <Pill icon={Trophy}>
+                                Up to {Number(c.xp_reward)} XP
+                              </Pill>
+                            )}
+                            {c.status === "upcoming" ? (
+                              <Countdown until={c.startAt} />
+                            ) : c.status === "live" ? (
+                              <Countdown until={c.endAt} />
+                            ) : null}
+                          </div>
+                          <h3>{c.title}</h3>
+                          {c.description && <p>{c.description}</p>}
+                          <div className="game-card-footer">
+                            <div className="game-card-info">
+                              {roundsLeft !== null &&
+                                c.status !== "completed" &&
+                                c.retries && (
+                                  <span>
+                                    {roundsLeft}/{c.retries}{" "}
+                                    {c.kind === "drawing"
+                                      ? "attempts"
+                                      : "rounds"}{" "}
+                                    left
+                                  </span>
+                                )}
+                              {deadline && c.status !== "completed" && (
                                 <span>
-                                  {c.attemptsRemaining}/{c.retries} attempts
-                                  left
+                                  {c.due_at ? "Due" : "Ends"}{" "}
+                                  {new Date(deadline).toLocaleDateString(
+                                    undefined,
+                                    {
+                                      month: "short",
+                                      day: "numeric",
+                                    },
+                                  )}
                                 </span>
                               )}
-                            {c.endAt && c.status !== "completed" && (
-                              <span>
-                                Ends{" "}
-                                {new Date(c.endAt).toLocaleDateString(
-                                  undefined,
-                                  {
-                                    month: "short",
-                                    day: "numeric",
-                                  },
-                                )}
-                              </span>
+                            </div>
+                            <div className="challenge-action">
+                              {c.status === "live" &&
+                              (c.kind === "drawing" || c.gameType) ? (
+                                <span className="button primary">
+                                  {isExpanded ? (
+                                    <ChevronUp size={17} />
+                                  ) : (
+                                    <Play size={17} />
+                                  )}
+                                  {isExpanded
+                                    ? "Hide"
+                                    : c.kind === "drawing"
+                                      ? "Open"
+                                      : "Play"}
+                                </span>
+                              ) : c.status === "completed" ? (
+                                <Pill icon={CheckCircle2}>Completed</Pill>
+                              ) : c.status === "upcoming" ? (
+                                <Pill icon={Clock}>Coming up</Pill>
+                              ) : (
+                                <Pill icon={LockKeyhole}>Unavailable</Pill>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      {isExpanded && (
+                        <div className="game-card-expand">
+                          <div className="game-card-expand-body">
+                            <p>{c.description || ""}</p>
+                            {Number(c.xp_reward || 0) > 0 && (
+                              <Pill icon={Trophy}>Up to {Number(c.xp_reward)} XP</Pill>
+                            )}
+                            {typeof c.attemptsRemaining === "number" && (
+                              <Pill icon={RotateCcw}>
+                                {roundsLeft ?? ""} of {c.retries} round
+                                {c.retries === 1 ? "" : "s"} left
+                              </Pill>
+                            )}
+                            {deadline && c.status !== "completed" && (
+                              <Pill icon={Clock3}>
+                                {c.due_at ? "Due" : "Ends"} {formatGameDate(deadline)}
+                              </Pill>
                             )}
                           </div>
-                          <div className="challenge-action">
+                          <div className="game-card-expand-actions">
                             {c.status === "live" &&
-                            (c.kind === "drawing" || c.gameType) ? (
-                              <span className="button primary">
-                                <Play size={17} />
-                                Play
-                              </span>
-                            ) : c.status === "completed" ? (
-                              <Pill icon={CheckCircle2}>Completed</Pill>
-                            ) : c.status === "upcoming" ? (
-                              <Pill icon={Clock}>Coming up</Pill>
+                            (c.kind !== "drawing" || attemptsUsed > 0) ? (
+                              <>
+                                <Button
+                                  icon={Play}
+                                  onClick={() => {
+                                    try {
+                                      window.sessionStorage.setItem(
+                                        "yq_autostart_game",
+                                        String(c.assignmentId),
+                                      );
+                                    } catch {
+                                      // sessionStorage can be unavailable in private mode
+                                    }
+                                    load();
+                                  }}
+                                  >
+                                  Play
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  icon={Flag}
+                                  onClick={() => finishGame(c.assignmentId)}
+                                  >
+                                  Finish game
+                                </Button>
+                              </>
+                            ) : attemptsUsed > 0 && c.status === "live" ? (
+                              <>
+                                <Button
+                                  icon={RotateCcw}
+                                  onClick={() => {
+                                    // Play again - reset attempts and start
+                                    try {
+                                      window.sessionStorage.removeItem("yq_autostart_game");
+                                    } catch {}
+                                    load();
+                                  }}
+                                  >
+                                  Play again
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  icon={Flag}
+                                  onClick={() => finishGame(c.assignmentId)}
+                                  >
+                                  Finish game
+                                </Button>
+                              </>
                             ) : (
                               <Pill icon={LockKeyhole}>Unavailable</Pill>
                             )}
                           </div>
                         </div>
-                      </div>
+                      )}
                     </Card>
-                  </Link>
+                  </div>
                 );
               })}
             </div>

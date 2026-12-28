@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { flushOfflineQueue, queueWrite } from "../../offlineQueue";
-import { Button, Card } from "../../components/ui";
+import { Button, Card, Pill } from "../../components/ui";
 import { celebrateAward } from "../../components/AwardCelebration";
 import { GameAttemptBreakdown } from "../../components/GameAttemptBreakdown";
 import { GameLeaderboard } from "../../components/GameLeaderboard";
@@ -12,27 +12,47 @@ import {
   Clock3,
   Flag,
   Gamepad2,
+  LoaderCircle,
   Play,
   RotateCcw,
   Send,
+  Trophy,
 } from "lucide-react";
 import { generateUUID } from "../../utils/uuid";
+
+const AUTO_START_KEY = "yq_autostart_game";
 
 type Game = {
   id: number;
   title: string;
   description: string;
   kind: string;
+  kindLabel?: string;
+  xp_reward?: number;
+  due_at?: string | null;
   gameType: string | null;
   assignmentId: number;
   scoreRanges: any[];
   startAt: string | null;
   endAt: string | null;
+  attemptsUsed?: number | null;
   attemptsRemaining: number | null;
   retries: number;
   status: string;
   scoringPolicy?: "best" | "last";
 };
+
+function formatGameDate(value?: string | null) {
+  if (!value) return "";
+  return new Date(value).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function gameTypeLabel(kind?: string | null) {
+  return String(kind || "challenge").replace(/_/g, " ");
+}
 function useCountdown(until: string | null) {
   const [left, setLeft] = useState("");
   useEffect(() => {
@@ -52,38 +72,31 @@ function useCountdown(until: string | null) {
   return left;
 }
 
-export function BenchmarkGame() {
-  const { assignmentId } = useParams();
-  const nav = useNavigate();
-  const [game, setGame] = useState<Game | null>(null);
+type GameSessionProps = {
+  game: Game;
+  onGameChange?: (patch: Partial<Game>) => void;
+  onRefresh?: () => void;
+  onExit?: () => void;
+  embedded?: boolean;
+  autoStart?: boolean;
+};
+
+export function GameSession({
+  game,
+  onGameChange,
+  onRefresh,
+  onExit,
+  embedded = false,
+  autoStart = false,
+}: GameSessionProps) {
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState<any>(null);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState("");
   const [leaderboardRefresh, setLeaderboardRefresh] = useState(0);
-  useEffect(() => {
-    api<any>("/challenges/")
-      .then((x) =>
-        setGame(
-          (x.items || []).find(
-            (g: any) => String(g.assignmentId) === String(assignmentId),
-          ) || null,
-        ),
-      )
-      .catch((e) => setError(e.message));
-  }, [assignmentId]);
-  const refreshGame = useCallback(async () => {
-    if (!assignmentId) return;
-    try {
-      const x = await api<any>("/challenges/");
-      const latest = (x.items || []).find(
-        (g: any) => String(g.assignmentId) === String(assignmentId),
-      );
-      if (latest) setGame(latest);
-    } catch {}
-  }, [assignmentId]);
+  const autoStartDone = useRef(false);
+
   const start = async () => {
-    if (!game) return;
     setBusy(true);
     setError("");
     setResult(null);
@@ -96,66 +109,72 @@ export function BenchmarkGame() {
         }),
       });
       setAttempt({ ...r, startedAt: Date.now() });
-      setGame((g) =>
-        g
-          ? {
-              ...g,
-              attemptsRemaining: Number(
-                r.attemptsRemaining ?? g.attemptsRemaining ?? 0,
-              ),
-              status: "live",
-            }
-          : g,
-      );
+      onGameChange?.({
+        attemptsRemaining: Number(
+          r.attemptsRemaining ?? game.attemptsRemaining ?? 0,
+        ),
+        status: "live",
+      });
     } catch (e) {
       setError((e as Error).message);
-      void refreshGame();
+      onRefresh?.();
     } finally {
       setBusy(false);
     }
   };
-  const finishResult = useCallback((r: any) => {
-    sessionStorage.setItem(
-      "yq_suppress_reward_celebration_until",
-      String(Date.now() + 7000),
-    );
-    const attemptXp = Number(r.attemptXp || 0);
-    const bestXp = Number(r.bestXp ?? attemptXp);
-    const final = Boolean(r.finalAttempt);
-    const awardedXp = Number(r.xp || 0);
-    celebrateAward({
-      title: final
-        ? awardedXp > 0
-          ? `+${awardedXp} XP awarded`
-          : "Game finished"
-        : "Attempt recorded",
-      body: final
-        ? awardedXp > 0
-          ? "Great work, your best score has been recorded."
-          : "Your game has been finished."
-        : `You scored ${attemptXp} XP this attempt. Best so far: ${bestXp} XP.`,
-      kind: "game-score",
-      pending: !final,
-      performance: Number(r.selectedPerformance ?? r.performance ?? 0),
-      xp: final ? awardedXp : attemptXp,
-    });
-    setResult(r);
-    setAttempt(null);
-    setLeaderboardRefresh((n) => n + 1);
-    setGame((g) =>
-      g
-        ? {
-            ...g,
-            attemptsRemaining: Number(
-              r.attemptsRemaining ??
-                Math.max(0, (g.attemptsRemaining ?? 0) - 1),
-            ),
-            scoringPolicy: r.scoringPolicy || g.scoringPolicy,
-          }
-        : g,
-    );
-    void refreshGame();
-  }, [refreshGame]);
+
+  useEffect(() => {
+    if (!autoStart || autoStartDone.current) return;
+    autoStartDone.current = true;
+    if (game.status !== "live") return;
+    if (Number(game.attemptsRemaining ?? 0) <= 0) return;
+    void start();
+  }, [autoStart]);
+
+  const finishResult = useCallback(
+    (r: any) => {
+      sessionStorage.setItem(
+        "yq_suppress_reward_celebration_until",
+        String(Date.now() + 7000),
+      );
+      const attemptXp = Number(r.attemptXp || 0);
+      const bestXp = Number(r.bestXp ?? attemptXp);
+      const final = Boolean(r.finalAttempt);
+      const awardedXp = Number(r.xp || 0);
+      celebrateAward({
+        title: final
+          ? awardedXp > 0
+            ? `+${awardedXp} XP awarded`
+            : "Game finished"
+          : "Attempt recorded",
+        body: final
+          ? awardedXp > 0
+            ? "Great work, your best score has been recorded."
+            : "Your game has been finished."
+          : `You scored ${attemptXp} XP this attempt. Best so far: ${bestXp} XP.`,
+        kind: "game-score",
+        pending: !final,
+        performance: Number(r.selectedPerformance ?? r.performance ?? 0),
+        xp: final ? awardedXp : attemptXp,
+      });
+      setResult(r);
+      setAttempt(null);
+      setLeaderboardRefresh((n) => n + 1);
+      const nextRemaining = Number(
+        r.attemptsRemaining ??
+          Math.max(0, Number(game.attemptsRemaining ?? 1) - 1),
+      );
+      const patch: Partial<Game> = {
+        attemptsRemaining: nextRemaining,
+        scoringPolicy: r.scoringPolicy || game.scoringPolicy,
+      };
+      if (r.finalAttempt) patch.status = "completed";
+      onGameChange?.(patch);
+      onRefresh?.();
+    },
+    [game, onGameChange, onRefresh],
+  );
+
   const retryPending = useCallback(async () => {
     if (!navigator.onLine) return;
     const r = await flushOfflineQueue();
@@ -173,7 +192,6 @@ export function BenchmarkGame() {
     return () => window.removeEventListener("online", on);
   }, [retryPending]);
   const finish = async (payload?: any) => {
-    if (!game) return;
     const hasAttemptResult = Boolean(payload && attempt);
     const path = hasAttemptResult ? "/games/submit/" : "/games/finish/";
     const request = hasAttemptResult
@@ -246,102 +264,125 @@ export function BenchmarkGame() {
   useEffect(() => {
     void retryPending();
   }, [retryPending]);
+
+  const baseProps: Props = {
+    game,
+    attempt,
+    result,
+    error,
+    busy,
+    start,
+    submit,
+    finish,
+    back: onExit || (() => {}),
+    embedded,
+    leaderboardRefresh,
+  };
+  if (game.kind === "reaction") return <Reaction {...baseProps} />;
+  if (game.kind === "sequence") return <Sequence {...baseProps} />;
+  if (game.kind === "number_memory") return <NumberMemory {...baseProps} />;
+  if (game.kind === "visual_memory") return <VisualMemory {...baseProps} />;
+  if (game.kind === "typing") return <Typing {...baseProps} />;
+  return (
+    <div className={embedded ? "game-play-embedded" : "page"}>
+      <Card>
+        <h2>This game is not playable yet</h2>
+        <p>{game.description}</p>
+        {!embedded && (
+          <Button icon={ArrowLeft} onClick={onExit}>
+            Back to games
+          </Button>
+        )}
+      </Card>
+    </div>
+  );
+}
+export function BenchmarkGame() {
+  const { assignmentId } = useParams();
+  const nav = useNavigate();
+  const [game, setGame] = useState<Game | null>(null);
+  const [gameLoading, setGameLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [autoStart, setAutoStart] = useState(false);
+  const autoKeyChecked = useRef(false);
+
+  useEffect(() => {
+    autoKeyChecked.current = false;
+    setAutoStart(false);
+    setGameLoading(true);
+    setError("");
+    api<any>("/challenges/")
+      .then((x) =>
+        setGame(
+          (x.items || []).find(
+            (g: any) => String(g.assignmentId) === String(assignmentId),
+          ) || null,
+        ),
+      )
+      .catch((e) => setError(e.message))
+      .finally(() => setGameLoading(false));
+  }, [assignmentId]);
+
+  useEffect(() => {
+    if (!game || autoKeyChecked.current) return;
+    autoKeyChecked.current = true;
+    let target = "";
+    try {
+      target = window.sessionStorage.getItem(AUTO_START_KEY) || "";
+      if (target) window.sessionStorage.removeItem(AUTO_START_KEY);
+    } catch {
+      return;
+    }
+    if (
+      String(target) === String(game.assignmentId) &&
+      game.status === "live" &&
+      Number(game.attemptsRemaining ?? 0) > 0
+    ) {
+      setAutoStart(true);
+    }
+  }, [game]);
+
+  const refreshGame = useCallback(async () => {
+    if (!assignmentId) return;
+    try {
+      const x = await api<any>("/challenges/");
+      const latest = (x.items || []).find(
+        (g: any) => String(g.assignmentId) === String(assignmentId),
+      );
+      if (latest) setGame(latest);
+    } catch {}
+  }, [assignmentId]);
+
   if (!game)
     return (
       <div className="page">
         <Card>
-          <p>{error || "Game not found."}</p>
+          {gameLoading ? (
+            <p role="status">
+              <LoaderCircle className="games-spin" size={18} aria-hidden="true" />{" "}
+              Loading game…
+            </p>
+          ) : (
+            <p>{error || "Game not found."}</p>
+          )}
           <Button icon={ArrowLeft} onClick={() => nav("/games")}>
             Back to games
           </Button>
         </Card>
       </div>
     );
-  if (game.kind === "reaction")
-    return (
-      <Reaction
-        game={game}
-        attempt={attempt}
-        result={result}
-        error={error}
-        busy={busy}
-        start={start}
-        submit={submit}
-        finish={finish}
-        back={() => nav("/games")}
-        leaderboardRefresh={leaderboardRefresh}
-      />
-    );
-  if (game.kind === "sequence")
-    return (
-      <Sequence
-        game={game}
-        attempt={attempt}
-        result={result}
-        error={error}
-        busy={busy}
-        start={start}
-        submit={submit}
-        finish={finish}
-        back={() => nav("/games")}
-        leaderboardRefresh={leaderboardRefresh}
-      />
-    );
-  if (game.kind === "number_memory")
-    return (
-      <NumberMemory
-        game={game}
-        attempt={attempt}
-        result={result}
-        error={error}
-        busy={busy}
-        start={start}
-        submit={submit}
-        finish={finish}
-        back={() => nav("/games")}
-        leaderboardRefresh={leaderboardRefresh}
-      />
-    );
-  if (game.kind === "visual_memory")
-    return (
-      <VisualMemory
-        game={game}
-        attempt={attempt}
-        result={result}
-        error={error}
-        busy={busy}
-        start={start}
-        submit={submit}
-        finish={finish}
-        back={() => nav("/games")}
-        leaderboardRefresh={leaderboardRefresh}
-      />
-    );
-  if (game.kind === "typing")
-    return (
-      <Typing
-        game={game}
-        attempt={attempt}
-        result={result}
-        error={error}
-        busy={busy}
-        start={start}
-        submit={submit}
-        finish={finish}
-        back={() => nav("/games")}
-        leaderboardRefresh={leaderboardRefresh}
-      />
-    );
+
   return (
-    <div className="page">
-      <Card>
-        <h2>This game is not playable yet</h2>
-        <p>{game.description}</p>
-        <Button icon={ArrowLeft} onClick={() => nav("/games")}>
-          Back to games
-        </Button>
-      </Card>
-    </div>
+    <GameSession
+      key={assignmentId}
+      game={game}
+      autoStart={autoStart}
+      onGameChange={(patch) =>
+        setGame((current) => (current ? { ...current, ...patch } : current))
+      }
+      onRefresh={refreshGame}
+      onExit={() => nav("/games")}
+    />
   );
 }
 
@@ -356,6 +397,7 @@ type Props = {
   finish: (x?: any) => void;
   back: () => void;
   leaderboardRefresh: number;
+  embedded?: boolean;
 };
 function Frame({
   game,
@@ -368,6 +410,7 @@ function Frame({
   finish,
   back,
   leaderboardRefresh,
+  embedded = false,
   children,
 }: {
   game: Game;
@@ -380,6 +423,7 @@ function Frame({
   finish: (x?: any) => void;
   back: () => void;
   leaderboardRefresh: number;
+  embedded?: boolean;
   children: any;
 }) {
   const startsIn = useCountdown(game.startAt);
@@ -409,18 +453,52 @@ function Frame({
       : isCompleted
         ? "is-completed"
         : "is-live";
+  const deadline = game.due_at || game.endAt;
+  const hasPlayed = Number(game.attemptsUsed ?? 0) > 0;
+  const metaRow = (
+    <div className="game-play-meta" aria-label="Game details">
+      {Number(game.xp_reward || 0) > 0 && (
+        <Pill icon={Trophy}>Up to {Number(game.xp_reward)} XP</Pill>
+      )}
+      <Pill icon={Flag}>{gameTypeLabel(game.gameType || game.kind)}</Pill>
+      {typeof game.attemptsRemaining === "number" && (
+        <Pill icon={RotateCcw}>
+          {roundsLeft} of {game.retries} round
+          {game.retries === 1 ? "" : "s"} left
+        </Pill>
+      )}
+      {isUpcoming && game.startAt && (
+        <Pill icon={Clock3}>Starts {formatGameDate(game.startAt)}</Pill>
+      )}
+      {deadline && (
+        <Pill icon={Clock3}>
+          {game.due_at ? "Due" : "Ends"} {formatGameDate(deadline)}
+        </Pill>
+      )}
+    </div>
+  );
   return (
-    <div className="page game-play-page">
-      <div className="game-play-top">
-        <Link className="game-back-link" to="/games">
-          <ArrowLeft size={17} />
-          Games
-        </Link>
-      </div>
-      <header className="game-play-header">
-        <h1>{game.title}</h1>
-        {game.description && <p>{game.description}</p>}
-      </header>
+    <div className={embedded ? "game-play-embedded" : "page game-play-page"}>
+      {!embedded && (
+        <div className="game-play-top">
+          <Link className="game-back-link" to="/games">
+            <ArrowLeft size={17} />
+            Games
+          </Link>
+        </div>
+      )}
+      {embedded ? (
+        <div className="game-play-embedded-head">
+          {game.description && <p>{game.description}</p>}
+          {metaRow}
+        </div>
+      ) : (
+        <header className="game-play-header">
+          <h1>{game.title}</h1>
+          {game.description && <p>{game.description}</p>}
+          {metaRow}
+        </header>
+      )}
       {error && (
         <div className="game-play-error" role="alert">
           {error}
@@ -474,12 +552,12 @@ function Frame({
                   onClick={() => finish()}
                   disabled={busy}
                 >
-                  Finish game
+                  Submit game
                 </Button>
               </>
             )}
             <Button variant="secondary" icon={ArrowLeft} onClick={back}>
-              Games
+              {embedded ? "Close" : "Games"}
             </Button>
           </div>
         </Card>
@@ -501,9 +579,19 @@ function Frame({
             {meta && <span>{meta}</span>}
           </div>
           {canPlay && (
-            <Button icon={Play} onClick={start} disabled={busy}>
-              {busy ? "Starting…" : "Play"}
-            </Button>
+            <div className="game-play-intro-actions">
+              <Button icon={Play} onClick={start} disabled={busy}>
+                {busy ? "Starting…" : hasPlayed ? "Play again" : "Play"}
+              </Button>
+              <Button
+                variant="secondary"
+                icon={Flag}
+                onClick={() => finish()}
+                disabled={busy}
+              >
+                Submit game
+              </Button>
+            </div>
           )}
         </Card>
       )}

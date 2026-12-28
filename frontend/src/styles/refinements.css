@@ -213,27 +213,93 @@
   box-shadow: 0 16px 32px color-mix(in srgb, var(--text) 12%, transparent);
 }
 
-.games-page .challenge-list > .game-card-link:nth-child(5n + 1) .card.game-card { --game-tint: var(--tile1); }
-.games-page .challenge-list > .game-card-link:nth-child(5n + 2) .card.game-card { --game-tint: var(--tile2); }
-.games-page .challenge-list > .game-card-link:nth-child(5n + 3) .card.game-card { --game-tint: var(--tile3); }
-.games-page .challenge-list > .game-card-link:nth-child(5n + 4) .card.game-card { --game-tint: var(--tile4); }
-.games-page .challenge-list > .game-card-link:nth-child(5n) .card.game-card { --game-tint: var(--tile5); }
-
-.games-page .game-card-link {
-  display: block;
-  min-width: 0;
-  height: 100%;
-  border-radius: 20px;
-  color: inherit;
-  text-decoration: none;
+.games-page .card.game-card.is-expanded:hover {
+  transform: none;
 }
 
-.games-page .game-card-link .card.game-card {
+.games-page .game-card-shell.is-expanded .game-card-toggle {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.games-page .game-card-shell.is-expanded .game-card-art {
+  flex: 0 0 220px;
+  margin: 10px 0 10px 10px;
+  aspect-ratio: 16 / 9;
+}
+
+.games-page .game-card-shell.is-expanded .game-card-body {
+  padding: 13px 16px;
+}
+
+.games-page .game-card-shell.is-expanded .game-card-body > p {
+  -webkit-line-clamp: 3;
+}
+
+.games-page .game-card-expand {
+  padding: 14px 16px 16px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+}
+
+.games-page .game-card-expand-drawing {
+  display: grid;
+  gap: 12px;
+}
+
+.games-page .game-card-expand-drawing > p {
+  margin: 0;
+  max-width: 78ch;
+  color: var(--muted);
+  font-size: .88rem;
+  line-height: 1.5;
+}
+
+.games-page .game-card-expand-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.games-page .challenge-list > .game-card-shell:nth-child(5n + 1) .card.game-card { --game-tint: var(--tile1); }
+.games-page .challenge-list > .game-card-shell:nth-child(5n + 2) .card.game-card { --game-tint: var(--tile2); }
+.games-page .challenge-list > .game-card-shell:nth-child(5n + 3) .card.game-card { --game-tint: var(--tile3); }
+.games-page .challenge-list > .game-card-shell:nth-child(5n + 4) .card.game-card { --game-tint: var(--tile4); }
+.games-page .challenge-list > .game-card-shell:nth-child(5n) .card.game-card { --game-tint: var(--tile5); }
+
+.games-page .game-card-shell {
+  display: flex;
+  min-width: 0;
   height: 100%;
+}
+
+.games-page .game-card-shell.is-expanded {
+  grid-column: 1 / -1;
+  height: auto;
+}
+
+.games-page .game-card-shell.is-expanded .card.game-card {
+  width: 100%;
+  height: auto;
+}
+
+.games-page .game-card-toggle {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.games-page .game-card-link:focus-visible {
+.games-page .game-card-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -451,6 +517,16 @@
     aspect-ratio: 520 / 190;
   }
 
+  .games-page .game-card-shell.is-expanded .game-card-toggle {
+    flex-direction: column;
+  }
+
+  .games-page .game-card-shell.is-expanded .game-card-art {
+    flex: none;
+    margin: 8px 8px 0;
+    aspect-ratio: 520 / 190;
+  }
+
   .games-page .game-card-footer {
     padding-top: 8px;
   }
@@ -581,6 +657,62 @@
   line-height: 1.45;
 }
 
+.game-play-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.game-play-meta .pill {
+  font-size: .76rem;
+}
+
+.game-play-embedded {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.game-play-embedded-head {
+  display: grid;
+  gap: 2px;
+}
+
+.game-play-embedded-head > p {
+  margin: 0;
+  max-width: 78ch;
+  color: var(--muted);
+  font-size: .88rem;
+  line-height: 1.5;
+}
+
+.game-play-embedded .game-play-meta {
+  margin-top: 6px;
+}
+
+.game-play-embedded .game-play-intro,
+.game-play-embedded .game-play-stage,
+.game-play-embedded .game-play-result,
+.game-play-embedded .game-leaderboard-card {
+  border-radius: 16px;
+  box-shadow: none;
+}
+
+.game-play-embedded .game-play-intro {
+  padding: 14px 16px;
+}
+
+.game-play-embedded .game-play-stage,
+.game-play-embedded .game-play-result {
+  padding: 16px;
+}
+
+.game-play-embedded .game-leaderboard-card,
+.game-play-embedded .game-attempts {
+  margin-top: 0;
+}
+
 .game-play-error {
   padding: 11px 14px;
   border: 1px solid color-mix(in srgb, var(--danger) 34%, var(--border));
@@ -644,6 +776,19 @@
   min-height: 42px;
   padding: 10px 20px;
   border-radius: 12px;
+}
+
+.game-play-intro-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.game-play-intro-actions .button {
+  flex: 0 0 auto;
 }
 
 .game-play-stage,
@@ -826,8 +971,16 @@
     flex-wrap: wrap;
   }
 
+  .game-play-intro-actions {
+    width: 100%;
+  }
+
   .game-play-intro .button {
     width: 100%;
+  }
+
+  .game-play-intro-actions .button {
+    flex: 1 1 140px;
   }
 
   .game-play-result-head .pill {
