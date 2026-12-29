@@ -19,6 +19,15 @@ def _xp_awarded_assignment_ids(profile):
     return ids
 
 
+def _game_has_ended(game, assignment=None, now=None):
+    """Return True once the game or assignment deadline has passed."""
+    now = now or timezone.now()
+    deadlines = [game.end_at, game.due_at]
+    if assignment is not None:
+        deadlines.append(assignment.due_at)
+    return any(deadline and deadline < now for deadline in deadlines)
+
+
 def _benchmark_attempt_xp(game, attempt):
     return game_specific_xp(
         game.kind, float(attempt.raw_score or 0), game.game_config,
@@ -370,6 +379,7 @@ def dashboard(request):
     now=timezone.now()
     reward_qs=Reward.objects.filter(programme=programme,active=True).filter(models.Q(start_at__isnull=True)|models.Q(start_at__lte=now)).filter(models.Q(end_at__isnull=True)|models.Q(end_at__gte=now))
     reward_cards=[]
+    pending_rewards_count=0
     for r in reward_qs.order_by('end_at','id'):
         assigned=RewardAssignment.objects.filter(reward=r,active=True).filter(
             models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
@@ -389,24 +399,27 @@ def dashboard(request):
             available = sum(max(0, int(a.get('remaining', a.get('quantity', 1)) or 0)) for a in inventory if isinstance(a, dict) and a.get('available', True) and str(a.get('name', '')).strip())
         has_claim = not eligible_assignment
         if assigned and (available or int(r.fallback_xp or 0)>0) and not has_claim:
-            reward_cards.append({'id':r.id,'name':r.name,'description':r.description,'awardCount':available,'endAt':r.end_at})
-            if len(reward_cards)>=3: break
+            pending_rewards_count += 1
+            if len(reward_cards)<3:
+                reward_cards.append({'id':r.id,'name':r.name,'endAt':r.end_at})
     reward_available=bool(reward_cards)
     assignments=GameAssignment.objects.filter(game__programme=programme,game__active=True,active=True).filter(
         models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
     ).filter(models.Q(game__end_at__isnull=True)|models.Q(game__end_at__gte=now)).select_related("game").order_by("game__start_at","game__due_at", "-target_profile_id", "-assigned_at")
     challenges=[]
+    pending_games_count=0
     xp_awarded_assignment_ids=_xp_awarded_assignment_ids(p)
     for a in assignments:
         attempts=DrawingSubmission.objects.filter(profile=p,game=a.game,assignment=a).count() if a.game.kind=='drawing' else (GameAttempt.objects.filter(profile=p,game=a.game,assignment=a,started_at__gte=a.assigned_at).count() if a.game.kind in GAME_TYPES else 0)
         if a.id in xp_awarded_assignment_ids and a.game.kind in {'drawing',*GAME_TYPES.keys()} and a.completed_at is None and attempts < int(a.game.retries_per_player or 1):
             continue
         status='live' if not a.game.start_at or a.game.start_at<=now else 'upcoming'
-        if a.game.end_at and a.game.end_at<now: status='expired'
+        if _game_has_ended(a.game, a, now): status='expired'
         elif (a.completed_at is not None or attempts>=a.game.retries_per_player) and a.game.kind in {'drawing',*GAME_TYPES.keys()}: status='completed'
-        challenges.append({"id":a.game.id,"title":a.game.title,"description":a.game.description,"xp_reward":a.game.xp_reward,"due_at":a.due_at or a.game.due_at,"assignmentId":a.id,"kind":a.game.kind,"shape":a.game.shape,"scoreRanges":a.game.score_ranges,"gameConfig":a.game.game_config,"startAt":a.game.start_at,"endAt":a.game.end_at,"status":status,"attemptsUsed":attempts,"attemptsRemaining":0 if a.completed_at is not None else max(0,a.game.retries_per_player-attempts),"retries":a.game.retries_per_player})
-        if len(challenges)>=8:
-            break
+        if status in {'live','upcoming'}:
+            pending_games_count += 1
+        if len(challenges)<8:
+            challenges.append({"id":a.game.id,"title":a.game.title,"description":a.game.description,"xp_reward":a.game.xp_reward,"due_at":a.due_at or a.game.due_at,"assignmentId":a.id,"kind":a.game.kind,"shape":a.game.shape,"scoreRanges":a.game.score_ranges,"gameConfig":a.game.game_config,"startAt":a.game.start_at,"endAt":a.game.end_at,"status":status,"attemptsUsed":attempts,"attemptsRemaining":0 if a.completed_at is not None else max(0,a.game.retries_per_player-attempts),"retries":a.game.retries_per_player})
     drawings = list(p.drawing_submissions.filter(game__programme=programme).order_by("-created_at")[:5].values("id", "title", "score", "status", "feedback", "created_at", "game_id"))
     recent_xp=list(p.xp_transactions.filter(programme=programme).order_by('-created_at')[:8].values('amount','source','reason','created_at'))
     game_rows=list(p.game_attempts.filter(game__programme=programme,status='completed').select_related('game','assignment').order_by('-completed_at')[:20])
@@ -517,7 +530,7 @@ def dashboard(request):
         .order_by('-created_at', '-id')[:100]
     )
     rung_award_payloads = [youth_grant_payload(grant) for grant in rung_grants]
-    return ok({"loginStreak": login_streak_payload, "onsiteAttendanceStreak": attendance_streak_payload, "profile": {"gamertag": p.gamertag, "avatar": p.avatar, "avatarImageUrl": (request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None), "milestoneTier": milestone_tier(p, programme), "milestoneColor": milestone_color(p, programme), "milestoneNumber": milestone_number(p, programme), "currentXp": progress.current_xp, "lifetimeXp": progress.lifetime_xp, "level": progress.level, "streak": current_attendance_streak(p, programme), "groupXp": sum(int(g.get('xp',0) or 0) for g in groups)}, "groups": groups, "skills": skills, "badges": badges, "personalBests": personal_bests, "achievementStats": {"unlocked": achievement_unlocked, "total": achievement_total}, "awards": awards, "levelRungs": level_rungs, "rungAwards": rung_award_payloads, "rungAwardsPendingCount": sum(1 for grant in rung_grants if grant.status == 'pending'), "notifications": notes, "challenges": challenges, "drawings": drawings, "recentXp": recent_xp, "attendanceStats":{"last7":attendance_last7,"last28":attendance_last28,"daysLast7":sum(attendance_last7),"daysLast28":sum(attendance_last28),"trend":attendance_trend}, "attendanceHistory": attendance_history, "rewardCards": reward_cards, "rewardAvailable": reward_available, "activityTabs":{"attendance":list(p.attendances.filter(programme=programme).order_by("-attended_at")[:10].values("attended_at","attendance_date")),"scratch":list(p.scratch_claims.filter(reward__programme=programme).order_by("-claimed_at")[:10].values("award_name","amount","claimed_at")),"games":game_activity,"pointsAssigned":points_assigned,"publicPoints":list(p.xp_transactions.filter(programme=programme,source__in=["public","public-points"]).order_by("-created_at")[:10].values("amount","reason","created_at"))}, "programme": programme and {"name":programme.name,"location":programme.location,"theme":programme.theme,"target_xp":programme.target_xp,"theme_config":programme.theme_config,"milestones":programme.milestones,"dashboardConfig":((programme.public_config or {}).get("youthDashboard", {}) if isinstance(programme.public_config,dict) else {})}, **events})
+    return ok({"loginStreak": login_streak_payload, "onsiteAttendanceStreak": attendance_streak_payload, "profile": {"gamertag": p.gamertag, "avatar": p.avatar, "avatarImageUrl": (request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None), "milestoneTier": milestone_tier(p, programme), "milestoneColor": milestone_color(p, programme), "milestoneNumber": milestone_number(p, programme), "currentXp": progress.current_xp, "lifetimeXp": progress.lifetime_xp, "level": progress.level, "streak": current_attendance_streak(p, programme), "groupXp": sum(int(g.get('xp',0) or 0) for g in groups)}, "groups": groups, "skills": skills, "badges": badges, "personalBests": personal_bests, "achievementStats": {"unlocked": achievement_unlocked, "total": achievement_total}, "awards": awards, "levelRungs": level_rungs, "rungAwards": rung_award_payloads, "rungAwardsPendingCount": sum(1 for grant in rung_grants if grant.status == 'pending'), "notifications": notes, "challenges": challenges, "drawings": drawings, "recentXp": recent_xp, "attendanceStats":{"last7":attendance_last7,"last28":attendance_last28,"daysLast7":sum(attendance_last7),"daysLast28":sum(attendance_last28),"trend":attendance_trend}, "attendanceHistory": attendance_history, "rewardCards": reward_cards, "rewardAvailable": reward_available, "pendingGamesCount": pending_games_count, "pendingRewardsCount": pending_rewards_count, "activityTabs":{"attendance":list(p.attendances.filter(programme=programme).order_by("-attended_at")[:10].values("attended_at","attendance_date")),"scratch":list(p.scratch_claims.filter(reward__programme=programme).order_by("-claimed_at")[:10].values("award_name","amount","claimed_at")),"games":game_activity,"pointsAssigned":points_assigned,"publicPoints":list(p.xp_transactions.filter(programme=programme,source__in=["public","public-points"]).order_by("-created_at")[:10].values("amount","reason","created_at"))}, "programme": programme and {"name":programme.name,"location":programme.location,"theme":programme.theme,"target_xp":programme.target_xp,"theme_config":programme.theme_config,"milestones":programme.milestones,"dashboardConfig":((programme.public_config or {}).get("youthDashboard", {}) if isinstance(programme.public_config,dict) else {})}, **events})
 
 @require_http_methods(["POST"])
 def xp(request):
@@ -572,10 +585,10 @@ def challenges(request):
         if a.id in xp_awarded_assignment_ids and g.kind in {'drawing',*GAME_TYPES.keys()} and a.completed_at is None and attempts < int(g.retries_per_player or 1):
             continue
         seen.add(g.id)
-        start=g.start_at; end=g.end_at
+        start=g.start_at
         status='live'
         if start and start>now: status='upcoming'
-        elif end and end<now: status='expired'
+        elif _game_has_ended(g, a, now): status='expired'
         elif a.completed_at is not None or attempts>=g.retries_per_player: status='completed'
         items.append({'id':g.id,'title':g.title,'description':g.description,'xp_reward':g.xp_reward,'due_at':a.due_at or g.due_at,'assignmentId':a.id,'kind':g.kind,'shape':g.shape,'scoreRanges':g.score_ranges,'gameConfig':g.game_config,'startAt':g.start_at,'endAt':g.end_at,'status':status,'attemptsUsed':attempts,'attemptsRemaining':(0 if a.completed_at is not None else max(0,g.retries_per_player-attempts)) if g.kind in {'drawing',*GAME_TYPES.keys()} else None,'retries':g.retries_per_player,'gameType':g.kind if g.kind in GAME_TYPES else None,'scoreUnit':GAME_TYPES.get(g.kind,{}).get('unit')})
     return ok({'items':items})
@@ -596,7 +609,7 @@ def game_start(request):
     game=assignment.game
     if game.kind not in GAME_TYPES:return ok({'detail':'This game type is not playable.'},400)
     if game.start_at and game.start_at>now:return ok({'detail':'This game has not started yet.'},400)
-    if game.end_at and game.end_at<now:return ok({'detail':'This game has ended.'},400)
+    if _game_has_ended(game, assignment, now):return ok({'detail':'This game has ended.'},400)
     if not rate_limit(f'game-start:{p.id}',30,3600):return ok({'detail':'Too many game starts. Please try again later.'},429)
     # Enforce the configured retry limit on the server, under a row lock. The client
     # may show a remaining-round counter, but the database is the source of truth.
@@ -652,7 +665,7 @@ def game_submit(request):
     assignment=attempt.assignment
     if not assignment.active or not game.active or not (assignment.target_profile_id==p.id or assignment.target_group_id in set(p.groups.filter(programme=game.programme_id).values_list('id',flat=True))):
         return ok({'detail':'This game assignment is no longer active for you.'},403)
-    if game.end_at and game.end_at<now:
+    if _game_has_ended(game, assignment, now):
         attempt.status='rejected'; attempt.save(update_fields=['status']); return ok({'detail':'This game has ended.'},400)
     result=body.get('result') if isinstance(body.get('result'),dict) else {}
     try:
@@ -745,6 +758,7 @@ def game_finish(request):
     if not assignment:return ok({'detail':'This game is not assigned to you.'},403)
     game=assignment.game
     if game.kind not in GAME_TYPES:return ok({'detail':'This game type is not playable.'},400)
+    if _game_has_ended(game, assignment, now):return ok({'detail':'This game has ended.'},400)
     if not rate_limit(f'game-finish:{p.id}',30,3600):return ok({'detail':'Too many game submissions. Please try again later.'},429)
     with transaction.atomic():
         assignment=GameAssignment.objects.select_for_update().select_related('game').get(pk=assignment.pk)
@@ -1027,7 +1041,9 @@ def rewards(request):
                 if isinstance(a, dict) and a.get('available', True) and str(a.get('name', '')).strip()
             )
             if available or int(r.fallback_xp or 0) > 0:
-                items.append({'id':r.id,'name':r.name,'description':r.description,'cost_xp':r.cost_xp,'awardCount':available,'fallbackXp':r.fallback_xp,'end_at':r.end_at})
+                # The prize description, internal inventory and award count stay
+                # hidden until the young person scratches the card.
+                items.append({'id':r.id,'name':r.name,'fallbackXp':r.fallback_xp,'end_at':r.end_at})
     rung_grants = list(
         LevelAwardGrant.objects.filter(profile=p, programme=programme)
         .select_related('rung', 'reward', 'profile', 'reviewed_by', 'fulfilled_by')
@@ -1158,15 +1174,15 @@ def scratch_claim(request):
             assignment.awards_remaining = awards
             assignment.save(update_fields=['awards_remaining'])
         claim=ScratchClaim.objects.create(reward=reward,profile=p,reward_assignment=assignment,award_name=award_name,award_type=award_type,award_value=award_value,amount=amount)
-        if amount:
+        if award_type=='xp' and amount:
             award_xp(target=p,actor=request.user,amount=amount,source='scratch-card',reason=f'Scratch card: {award_name}',notify=False,programme=programme)
         reward_title='Scratch card reward'
-        if amount:
+        if award_type=='xp' and amount:
             reward_body=f'{award_name} · +{amount} XP'
         elif award_type in {'qr','text'}:
             reward_body=f'{award_name} is waiting for staff approval.'
         else:
-            reward_body=f'{award_name} revealed'
+            reward_body=f'{award_name} is waiting for a youth worker to approve and hand over.'
         # If the assignment notification has not been shown yet, turn that pending
         # event into the actual revealed reward instead of creating two popups for
         # the same scratch-card journey. If it was already delivered, the claim is
@@ -1191,8 +1207,8 @@ def scratch_claim(request):
     elif award_type in {'qr','text'}:
         message=f'{award_name} is waiting for staff approval before its value can be viewed.'
     else:
-        message=f'{award_name} revealed.'
-    return ok({'claimId':claim.id,'award':award_name,'awardType':award_type,'amount':amount,'fulfillmentStatus':status,'approvalRequired':award_type in {'qr','text'},'message':message,'notificationId':notification.id if notification else None},201)
+        message=f'{award_name} is waiting for a youth worker to approve and hand over.'
+    return ok({'claimId':claim.id,'award':award_name,'awardType':award_type,'amount':amount,'fulfillmentStatus':status,'approvalRequired':award_type != 'xp','message':message,'notificationId':notification.id if notification else None},201)
 
 def drawing_xp_for_accuracy(game, accuracy):
     from core.game_engine import validate_drawing_ranges
@@ -1270,7 +1286,7 @@ def drawing_submit(request):
     assignment_filter={'id':assignment_id} if assignment_id not in (None, '') else {}
     assignment=GameAssignment.objects.filter(active=True,game__programme=programme,game__kind='drawing',**game_filter,**assignment_filter).filter(
         models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
-    ).filter(models.Q(game__start_at__isnull=True)|models.Q(game__start_at__lte=now)).filter(models.Q(game__end_at__isnull=True)|models.Q(game__end_at__gte=now)).select_related('game').order_by('-target_profile_id','-assigned_at','-id').first()
+    ).filter(models.Q(game__start_at__isnull=True)|models.Q(game__start_at__lte=now)).filter(models.Q(game__end_at__isnull=True)|models.Q(game__end_at__gte=now)).filter(models.Q(due_at__isnull=True)|models.Q(due_at__gte=now)).filter(models.Q(game__due_at__isnull=True)|models.Q(game__due_at__gte=now)).select_related('game').order_by('-target_profile_id','-assigned_at','-id').first()
     if not assignment:return ok({'detail':'The selected drawing game has not been assigned to you or your group, or is outside its active time.'},403)
     if assignment.completed_at is not None:return ok({'detail':'This drawing game is already finished.','attemptsRemaining':0,'finalAttempt':True},409)
     attempts=DrawingSubmission.objects.filter(profile=p,game=assignment.game,assignment=assignment).count()
@@ -1422,6 +1438,7 @@ def drawing_finish(request):
     except (TypeError,ValueError):
         return ok({'detail':'Invalid drawing assignment'},400)
     if not assignment:return ok({'detail':'The selected drawing game has not been assigned to you or your group.'},403)
+    if _game_has_ended(assignment.game, assignment, now):return ok({'detail':'This game has ended.'},400)
     if not rate_limit(f'drawing-finish:{p.id}',30,3600):return ok({'detail':'Too many requests. Please try again later.'},429)
     with transaction.atomic():
         locked_assignment=GameAssignment.objects.select_for_update().select_related('game').get(pk=assignment.pk)

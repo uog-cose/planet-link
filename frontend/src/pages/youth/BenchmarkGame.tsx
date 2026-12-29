@@ -6,6 +6,7 @@ import { Button, Card, Pill } from "../../components/ui";
 import { celebrateAward } from "../../components/AwardCelebration";
 import { GameAttemptBreakdown } from "../../components/GameAttemptBreakdown";
 import { GameLeaderboard } from "../../components/GameLeaderboard";
+import { GamePlayDialog } from "../../components/GamePlayDialog";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -373,16 +374,19 @@ export function BenchmarkGame() {
     );
 
   return (
-    <GameSession
-      key={assignmentId}
-      game={game}
-      autoStart={autoStart}
-      onGameChange={(patch) =>
-        setGame((current) => (current ? { ...current, ...patch } : current))
-      }
-      onRefresh={refreshGame}
-      onExit={() => nav("/games")}
-    />
+    <GamePlayDialog title={game.title} onClose={() => nav("/games")}>
+      <GameSession
+        key={assignmentId}
+        game={game}
+        embedded
+        autoStart={autoStart}
+        onGameChange={(patch) =>
+          setGame((current) => (current ? { ...current, ...patch } : current))
+        }
+        onRefresh={refreshGame}
+        onExit={() => nav("/games")}
+      />
+    </GamePlayDialog>
   );
 }
 
@@ -429,7 +433,21 @@ function Frame({
   const startsIn = useCountdown(game.startAt);
   const roundsLeft = Math.max(0, Number(game.attemptsRemaining ?? 0));
   const isUpcoming = game.status === "upcoming";
-  const isExpired = game.status === "expired";
+  const deadlines = [game.due_at, game.endAt]
+    .filter((value): value is string => Boolean(value))
+    .sort(
+      (a: string, b: string) =>
+        new Date(a).getTime() - new Date(b).getTime(),
+    );
+  const deadline = deadlines[0] || null;
+  const deadlineIsDue = Boolean(
+    deadline &&
+      game.due_at &&
+      new Date(game.due_at).getTime() === new Date(deadline).getTime(),
+  );
+  const isExpired =
+    game.status === "expired" ||
+    Boolean(deadline && new Date(deadline).getTime() < Date.now());
   const isCompleted =
     game.status === "completed" ||
     (!isUpcoming && !isExpired && roundsLeft <= 0);
@@ -453,7 +471,6 @@ function Frame({
       : isCompleted
         ? "is-completed"
         : "is-live";
-  const deadline = game.due_at || game.endAt;
   const hasPlayed = Number(game.attemptsUsed ?? 0) > 0;
   const metaRow = (
     <div className="game-play-meta" aria-label="Game details">
@@ -461,7 +478,7 @@ function Frame({
         <Pill icon={Trophy}>Up to {Number(game.xp_reward)} XP</Pill>
       )}
       <Pill icon={Flag}>{gameTypeLabel(game.gameType || game.kind)}</Pill>
-      {typeof game.attemptsRemaining === "number" && (
+      {typeof game.attemptsRemaining === "number" && !isExpired && (
         <Pill icon={RotateCcw}>
           {roundsLeft} of {game.retries} round
           {game.retries === 1 ? "" : "s"} left
@@ -472,7 +489,8 @@ function Frame({
       )}
       {deadline && (
         <Pill icon={Clock3}>
-          {game.due_at ? "Due" : "Ends"} {formatGameDate(deadline)}
+          {isExpired ? "Ended on" : deadlineIsDue ? "Due" : "Ends"}{" "}
+          {formatGameDate(deadline)}
         </Pill>
       )}
     </div>

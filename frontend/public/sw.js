@@ -1,4 +1,4 @@
-const CACHE = "yq-static-v20";
+const CACHE = "yq-static-v24";
 const STATIC = [
   "/",
   "/manifest.webmanifest",
@@ -129,7 +129,7 @@ self.addEventListener("fetch", (event) => {
   }
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: "no-store" })
         .then((res) => {
           const copy = res.clone();
           if (res.status === 200 && res.type !== "opaque")

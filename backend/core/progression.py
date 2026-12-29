@@ -172,13 +172,21 @@ def _grant_base_payload(grant):
 def youth_grant_payload(grant):
     """Serialise a grant without ever exposing an unapproved secret value."""
     data = _grant_base_payload(grant)
-    # Pending/rejected values stay out of the response entirely. Approved
-    # QR/text/physical/etc awards become visible to their owner.
-    if (
-        grant.award_type in NON_XP_TYPES
-        and grant.status in VISIBLE_GRANT_STATUSES
-        and grant.award_value
-    ):
+    reveal_prize = (
+        grant.status in VISIBLE_GRANT_STATUSES
+        or (grant.award_type == 'xp' and grant.status == 'credited')
+    )
+    if not reveal_prize:
+        data['awardName'] = (
+            'Pending prize' if grant.status == 'pending' else 'Prize unavailable'
+        )
+        data.pop('awardType', None)
+        data.pop('amount', None)
+        data.pop('quantity', None)
+        data.pop('awardValue', None)
+        data['hidden'] = True
+        return data
+    if grant.award_type in NON_XP_TYPES and grant.award_value:
         data['awardValue'] = grant.award_value
     return data
 
@@ -222,8 +230,10 @@ def _unlock_rung_reward(rung, profile, *, actor=None):
     """Assign the rung's scratch-card reward to one young person.
 
     Rung rewards unlock the configured catalog reward itself (like milestone
-    rewards) so it appears in the reward vault to be scratched. The card's
-    internal prize inventory is not snapshotted or approved at unlock time.
+    rewards) so the scratch card appears in the reward vault. The card's
+    internal prize inventory is never snapshotted or exposed at unlock time:
+    the prize is only selected when the young person scratches the card, and
+    non-XP prizes then enter the existing pending fulfilment/approval flow.
     """
     reward = rung.reward if rung.reward_id else None
     if reward is None or not reward.active:

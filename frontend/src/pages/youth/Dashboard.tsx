@@ -307,7 +307,11 @@ export function YouthDashboard() {
               {next ? (
                 <Link
                   className="yq-kid-button yq-kid-button-main"
-                  to={`/games/${next.assignmentId}`}
+                  to={
+                    next.kind === "drawing"
+                      ? `/drawings?assignmentId=${next.assignmentId}`
+                      : `/games?play=${next.assignmentId}`
+                  }
                 >
                   <Gamepad2 size={19} />
                   {next.status === "live"
@@ -468,7 +472,11 @@ export function YouthDashboard() {
                 </div>
                 <Link
                   className="yq-kid-button yq-kid-button-main yq-kid-full-button"
-                  to={`/games/${next.assignmentId}`}
+                  to={
+                    next.kind === "drawing"
+                      ? `/drawings?assignmentId=${next.assignmentId}`
+                      : `/games?play=${next.assignmentId}`
+                  }
                 >
                   {next.status === "live" ? "Let’s play!" : "See challenge"}
                   <ArrowRight size={17} />

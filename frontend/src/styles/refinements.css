@@ -1137,3 +1137,68 @@
   color: var(--muted, #687970);
   font-size: .85rem;
 }
+.reward-card-scratch-only {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.reward-card-scratch-only .scratch-shell {
+  width: 100%;
+}
+
+.fulfillment-tabs {
+  margin-bottom: 12px;
+}
+
+.fulfillment-pagination {
+  align-items: center;
+  margin-top: 14px;
+}
+
+/* Games open in a pop-up dialog rather than replacing the page. */
+.game-play-backdrop {
+  padding: 16px;
+}
+
+.modal.game-play-modal {
+  width: min(1040px, 100%);
+  max-height: calc(100dvh - 32px);
+  padding: 18px 20px 20px;
+  display: grid;
+  gap: 14px;
+  overflow: auto;
+}
+
+.game-play-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.game-play-modal-head h2 {
+  margin: 2px 0 0;
+  font-size: clamp(1.15rem, 2vw, 1.55rem);
+  line-height: 1.15;
+}
+
+.game-play-modal .game-play-embedded {
+  min-width: 0;
+}
+
+.game-play-modal .game-play-embedded-head > p {
+  max-width: none;
+}
+
+@media (max-width: 620px) {
+  .game-play-backdrop {
+    padding: 8px;
+  }
+
+  .modal.game-play-modal {
+    max-height: calc(100dvh - 16px);
+    padding: 14px;
+    border-radius: 20px;
+  }
+}

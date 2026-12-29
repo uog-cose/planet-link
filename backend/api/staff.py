@@ -500,8 +500,41 @@ def staff_rewards(request):
             if a.target_group_id or (a.target_profile_id and (a.reward_id,a.target_profile_id) in covered_profiles): continue
             assignment_items.append({'id':a.id,'reward_id':a.reward_id,'target_group_id':None,'target_profile_id':a.target_profile_id,'playerCount':1,'assignmentIds':[a.id]})
         group_payload=[{'id':g.id,'name':g.name,'memberCount':sum(1 for m in g.members.all() if m.role=='youth' and ProgrammeMembership.objects.filter(user_id=m.user_id,programme=programme,status='active').exists() and m.user.is_active)} for g in groups]
-        fulfillments=list(RewardFulfillment.objects.filter(claim__reward__programme=programme,claim__award_type__in=['physical','voucher','qr','text','other']).select_related('claim','claim__reward','claim__profile','fulfilled_by').order_by('-created_at')[:200].values('id','status','notes','fulfilled_at','created_at','claim_id','claim__award_name','claim__award_type','claim__award_value','claim__amount','claim__reward__name','claim__profile__id','claim__profile__gamertag'))
-        return ok({'items':rewards,'assignments':assignment_items,'groups':group_payload,'youth':youth,'fulfillments':fulfillments})
+        fulfillment_qs=RewardFulfillment.objects.filter(
+            claim__reward__programme=programme,
+            claim__award_type__in=['physical','voucher','qr','text','other'],
+        ).select_related('claim','claim__reward','claim__profile','fulfilled_by')
+        fulfillment_fields=(
+            'id','status','notes','fulfilled_at','created_at','claim_id',
+            'claim__award_name','claim__award_type','claim__award_value','claim__amount',
+            'claim__reward__name','claim__profile__id','claim__profile__gamertag',
+        )
+        pending_fulfillments=fulfillment_qs.filter(status='pending').count()
+        fulfilled_fulfillments=fulfillment_qs.filter(status='fulfilled').count()
+        fulfillment_params=request.GET
+        paginated=any(key in fulfillment_params for key in ('fulfillmentStatus','fulfillmentPage','fulfillmentLimit'))
+        if paginated:
+            status=str(fulfillment_params.get('fulfillmentStatus','')).strip().lower()
+            filtered_qs=fulfillment_qs.filter(status=status) if status in {'pending','fulfilled'} else fulfillment_qs
+            try: page=max(1,int(fulfillment_params.get('fulfillmentPage',1) or 1))
+            except (TypeError,ValueError): page=1
+            try: limit=max(1,min(50,int(fulfillment_params.get('fulfillmentLimit',10) or 10)))
+            except (TypeError,ValueError): limit=10
+            total=filtered_qs.count()
+            total_pages=max(1,(total+limit-1)//limit)
+            if page>total_pages: page=total_pages
+            start=(page-1)*limit
+            fulfillments=list(filtered_qs.order_by('-created_at','-id')[start:start+limit].values(*fulfillment_fields))
+            fulfillment_meta={'page':page,'pageSize':limit,'total':total,'totalPages':total_pages,'hasMore':page<total_pages,'status':status or 'all'}
+        else:
+            fulfillments=list(fulfillment_qs.order_by('-created_at')[:200].values(*fulfillment_fields))
+            fulfillment_meta={'page':1,'pageSize':len(fulfillments),'total':pending_fulfillments+fulfilled_fulfillments,'totalPages':1,'hasMore':False,'status':'all'}
+        fulfillment_meta.update({'pending':pending_fulfillments,'fulfilled':fulfilled_fulfillments})
+        return ok({
+            'items':rewards,'assignments':assignment_items,'groups':group_payload,'youth':youth,
+            'fulfillments':fulfillments,'fulfillmentMeta':fulfillment_meta,
+            'fulfillmentCounts':{'pending':pending_fulfillments,'fulfilled':fulfilled_fulfillments},
+        })
     body=parse_json(request) or {}
     if body.get('action')=='assignment_players':
         try:
@@ -525,6 +558,14 @@ def staff_rewards(request):
         if fulfillment.status=='fulfilled': return ok({'detail':'This reward is already marked as fulfilled'},409)
         fulfillment.status='fulfilled'; fulfillment.fulfilled_by=request.user; fulfillment.fulfilled_at=timezone.now(); fulfillment.notes=str(body.get('notes','')).strip()[:240]; fulfillment.save(update_fields=['status','fulfilled_by','fulfilled_at','notes'])
         AuditLog.objects.create(actor=request.user,action='reward_fulfilled',target=str(fulfillment.claim_id),detail={'award':fulfillment.claim.award_name,'profileId':fulfillment.claim.profile_id})
+        if fulfillment.claim.award_type in {'qr','text'}:
+            body_text=f'{fulfillment.claim.award_name} is ready to view in Rewards.'
+        else:
+            body_text=f'{fulfillment.claim.award_name} has been marked as handed over.'
+        create_notification(
+            profile=fulfillment.claim.profile,title='Prize approved',body=body_text,
+            kind='reward',url='/rewards',
+        )
         return ok({'ok':True,'status':'fulfilled'})
     if body.get('action')=='update':
         try: reward=Reward.objects.get(pk=int(body.get('rewardId')),programme=active_programme_for(actor),active=True)

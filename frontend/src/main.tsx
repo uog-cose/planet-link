@@ -70,5 +70,8 @@ if (
   "serviceWorker" in navigator &&
   import.meta.env.VITE_ENABLE_PWA !== "false"
 ) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  navigator.serviceWorker
+    .register("/sw.js", { updateViaCache: "none" })
+    .then((reg) => reg.update().catch(() => {}))
+    .catch(() => {});
 }

@@ -11,17 +11,16 @@ import { Gift, X } from "lucide-react";
 import { EmptyCard } from "../../components/EmptyCard";
 interface Reward {
   id: number;
-  name: string;
-  description: string;
+  name?: string;
   start_at?: string | null;
   end_at?: string | null;
-  awardCount: number;
+  fallbackXp?: number;
 }
 function ScratchCard({
   reward,
   onClaim,
 }: {
-  reward: Reward;
+  reward: { id: number };
   onClaim: (x: any) => void;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
@@ -141,7 +140,9 @@ export function Rewards({ liveTick = 0 }: { liveTick?: number }) {
     setLoading(true);
     setLoadError("");
     api<{ items: Reward[] }>("/rewards/")
-      .then((x) => setRewards(x.items || []))
+      .then((x) => {
+        setRewards(x.items || []);
+      })
       .catch((e) => {
         setRewards([]);
         setLoadError(
@@ -214,7 +215,7 @@ export function Rewards({ liveTick = 0 }: { liveTick?: number }) {
           />
         ) : (
           rewards.map((r) => (
-            <Card className="reward-card" key={r.id}>
+            <Card className="reward-card reward-card-scratch-only" key={r.id}>
               <ScratchCard
                 reward={r}
                 onClaim={(x) => {
@@ -238,14 +239,6 @@ export function Rewards({ liveTick = 0 }: { liveTick?: number }) {
                   setRewards((v) => v.filter((y) => y.id !== r.id));
                 }}
               />
-              <h3>{r.name}</h3>
-              <p className="muted">{r.description}</p>
-              <small className="muted">
-                {r.awardCount} awards available ·{" "}
-                {r.end_at
-                  ? `valid until ${new Date(r.end_at).toLocaleString()}`
-                  : "no end date"}
-              </small>
             </Card>
           ))
         )}
@@ -293,8 +286,9 @@ export function Rewards({ liveTick = 0 }: { liveTick?: number }) {
                 <p className="reward-xp-pop">+{revealed.amount} XP</p>
               )}
               <p className="muted">
-                Your prize has been recorded. A youth worker can fulfil physical
-                or other prizes.
+                {revealed.approvalRequired
+                  ? "Your prize is waiting for a youth worker to approve and hand it over."
+                  : "Your prize has been recorded in your rewards."}
               </p>
               <button
                 className="btn btn-primary reward-modal-action"
