@@ -1137,3 +1137,12 @@
   color: var(--muted, #687970);
   font-size: .85rem;
 }
+.reward-card-scratch-only {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.reward-card-scratch-only .scratch-shell {
+  width: 100%;
+}

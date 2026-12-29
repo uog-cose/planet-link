@@ -971,6 +971,237 @@ class ScratchCardFulfilmentAndAccountAccessTests(TestCase):
         self.assertTrue(RewardFulfillment.objects.filter(claim__reward=reward,status='pending').exists())
 
 
+class RungRewardApprovalTests(TestCase):
+    """Rung rewards unlock the catalog scratch card, never the hidden prize."""
+
+    def setUp(self):
+        self.client = Client(enforce_csrf_checks=False)
+        self.programme = Programme.objects.create(
+            name='Rung Rewards', location='Test',
+            login_reward_config={'enabled': False},
+        )
+        self.worker_user = User.objects.create_user('rung-worker', password='YouthQuest123!')
+        self.worker = Profile.objects.create(user=self.worker_user, role='worker', gamertag='Worker', programme=self.programme)
+        self.player_user = User.objects.create_user('rung-player', password='YouthQuest123!')
+        self.player = Profile.objects.create(user=self.player_user, role='youth', gamertag='Player', programme=self.programme)
+
+    def login(self, username):
+        response = self.client.post(
+            '/api/auth/login/',
+            data=json.dumps({'username': username, 'password': 'YouthQuest123!'}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def make_reward(self, name, awards):
+        return Reward.objects.create(
+            programme=self.programme,
+            name=name,
+            description='A surprise scratch-card reward.',
+            awards=awards,
+            fallback_xp=0,
+        )
+
+    def unlock_rung(self, reward, threshold=10):
+        rung = LevelRung.objects.create(
+            programme=self.programme,
+            name='Rung checkpoint',
+            xp=threshold,
+            reward=reward,
+        )
+        from core.services import award_xp
+        award_xp(
+            target=self.player,
+            actor=self.worker_user,
+            amount=threshold,
+            source='staff-award',
+            reason='Reach rung',
+            programme=self.programme,
+        )
+        self.assertTrue(LevelRungUnlock.objects.filter(rung=rung, profile=self.player).exists())
+        return rung
+
+    def test_rung_unlock_assigns_catalog_card_without_exposing_internal_prize(self):
+        reward = self.make_reward('Mystery Box', [{
+            'name': 'Secret Pizza', 'type': 'physical', 'value': 'pizza-voucher-code',
+            'quantity': 1, 'remaining': 1, 'available': True,
+        }])
+        reward.description = 'Secret Pizza for your group - Friday'
+        reward.save(update_fields=['description'])
+        self.unlock_rung(reward)
+        self.assertTrue(RewardAssignment.objects.filter(
+            reward=reward, target_profile=self.player, active=True,
+        ).exists())
+        self.assertFalse(LevelAwardGrant.objects.filter(profile=self.player).exists())
+
+        self.login('rung-player')
+        dashboard = self.client.get('/api/dashboard/')
+        rewards = self.client.get('/api/rewards/')
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertEqual(rewards.status_code, 200)
+        self.assertEqual([item['id'] for item in rewards.json()['items']], [reward.id])
+        payload = json.dumps({'dashboard': dashboard.json(), 'rewards': rewards.json()})
+        self.assertIn('Mystery Box', payload)
+        self.assertNotIn('Secret Pizza', payload)
+        self.assertNotIn('pizza-voucher-code', payload)
+        self.assertNotIn('Secret Pizza for your group', payload)
+        reward_item = rewards.json()['items'][0]
+        self.assertNotIn('description', reward_item)
+        self.assertNotIn('awardCount', reward_item)
+        self.assertNotIn('description', dashboard.json()['rewardCards'][0])
+        self.assertNotIn('awardCount', dashboard.json()['rewardCards'][0])
+
+    def test_rung_non_xp_scratch_prize_waits_for_staff_approval(self):
+        reward = self.make_reward('Mystery Box', [{
+            'name': 'Secret Pizza', 'type': 'physical', 'value': 'pizza-voucher-code',
+            'quantity': 1, 'remaining': 1, 'available': True,
+        }])
+        self.unlock_rung(reward)
+        self.login('rung-player')
+        response = self.client.post(
+            '/api/scratch/claim/',
+            data=json.dumps({'rewardId': reward.id}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        body = response.json()
+        self.assertEqual(body['fulfillmentStatus'], 'pending')
+        self.assertTrue(body['approvalRequired'])
+        fulfillment = RewardFulfillment.objects.get(claim_id=body['claimId'])
+        self.assertEqual(fulfillment.status, 'pending')
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.current_xp, 10)  # no non-XP prize auto-awarded
+
+        self.login('rung-worker')
+        listing = self.client.get('/api/staff/rewards/')
+        self.assertEqual(listing.status_code, 200)
+        row = next(item for item in listing.json()['fulfillments'] if item['id'] == fulfillment.id)
+        self.assertEqual(row['status'], 'pending')
+        self.assertEqual(row['claim__award_name'], 'Secret Pizza')
+        fulfilled = self.client.post(
+            '/api/staff/rewards/',
+            data=json.dumps({'action': 'fulfill', 'fulfillmentId': fulfillment.id}),
+            content_type='application/json',
+        )
+        self.assertEqual(fulfilled.status_code, 200, fulfilled.content)
+        self.assertEqual(fulfilled.json()['status'], 'fulfilled')
+        fulfillment.refresh_from_db()
+        self.assertEqual(fulfillment.status, 'fulfilled')
+        self.assertEqual(fulfillment.fulfilled_by_id, self.worker_user.id)
+        self.assertTrue(Notification.objects.filter(
+            profile=self.player, title='Prize approved', kind='reward',
+        ).exists())
+
+        self.client.logout()
+        self.login('rung-player')
+        rewards = self.client.get('/api/rewards/').json()
+        claim_row = next(item for item in rewards['scratchAwards'] if item['id'] == body['claimId'])
+        self.assertEqual(claim_row['status'], 'fulfilled')
+
+    def test_pending_scratch_qr_prize_value_is_hidden_until_staff_fulfil(self):
+        reward = self.make_reward('QR Box', [{
+            'name': 'Secret QR', 'type': 'qr', 'value': 'super-secret-qr-code',
+            'quantity': 1, 'remaining': 1, 'available': True,
+        }])
+        self.unlock_rung(reward)
+        self.login('rung-player')
+        response = self.client.post(
+            '/api/scratch/claim/',
+            data=json.dumps({'rewardId': reward.id}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        body = response.json()
+        self.assertEqual(body['fulfillmentStatus'], 'pending')
+        self.assertTrue(body['approvalRequired'])
+
+        rewards_payload = self.client.get('/api/rewards/').json()
+        pending_row = next(item for item in rewards_payload['scratchAwards'] if item['id'] == body['claimId'])
+        self.assertEqual(pending_row['status'], 'pending')
+        self.assertNotIn('awardValue', pending_row)
+        self.assertNotIn('super-secret-qr-code', json.dumps(rewards_payload))
+
+        fulfillment = RewardFulfillment.objects.get(claim_id=body['claimId'])
+        self.client.logout()
+        self.login('rung-worker')
+        fulfilled = self.client.post(
+            '/api/staff/rewards/',
+            data=json.dumps({'action': 'fulfill', 'fulfillmentId': fulfillment.id}),
+            content_type='application/json',
+        )
+        self.assertEqual(fulfilled.status_code, 200, fulfilled.content)
+
+        self.client.logout()
+        self.login('rung-player')
+        after = self.client.get('/api/rewards/').json()
+        fulfilled_row = next(item for item in after['scratchAwards'] if item['id'] == body['claimId'])
+        self.assertEqual(fulfilled_row['status'], 'fulfilled')
+        self.assertEqual(fulfilled_row['awardValue'], 'super-secret-qr-code')
+
+    def test_rung_xp_scratch_prize_is_credited_directly(self):
+        reward = self.make_reward('Mystery Box', [{
+            'name': '25 XP', 'type': 'xp', 'xp': 25,
+            'quantity': 1, 'remaining': 1, 'available': True,
+        }])
+        self.unlock_rung(reward)
+        self.login('rung-player')
+        response = self.client.post(
+            '/api/scratch/claim/',
+            data=json.dumps({'rewardId': reward.id}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        body = response.json()
+        self.assertIsNone(body['fulfillmentStatus'])
+        self.assertFalse(body['approvalRequired'])
+        self.assertFalse(RewardFulfillment.objects.filter(claim_id=body['claimId']).exists())
+        self.player.refresh_from_db()
+        self.assertEqual(self.player.current_xp, 35)
+
+    def test_pending_level_award_hides_prize_until_staff_approve(self):
+        reward = self.make_reward('Catalog Card', [{
+            'name': 'Secret Voucher', 'type': 'voucher', 'value': 'voucher-code',
+            'quantity': 1, 'remaining': 1, 'available': True,
+        }])
+        rung = LevelRung.objects.create(
+            programme=self.programme, name='Legacy rung', xp=5, reward=reward,
+        )
+        unlock = LevelRungUnlock.objects.create(rung=rung, profile=self.player)
+        grant = LevelAwardGrant.objects.create(
+            rung=rung,
+            programme=self.programme,
+            profile=self.player,
+            unlock=unlock,
+            reward=reward,
+            reward_name=reward.name,
+            award_name='Secret Voucher',
+            award_type='voucher',
+            award_value='voucher-code',
+            status='pending',
+        )
+        self.login('rung-player')
+        before = json.dumps(self.client.get('/api/rewards/').json())
+        self.assertNotIn('Secret Voucher', before)
+        self.assertNotIn('voucher-code', before)
+
+        self.login('rung-worker')
+        approved = self.client.post(
+            '/api/level-awards/',
+            data=json.dumps({'grantId': grant.id, 'decision': 'approve'}),
+            content_type='application/json',
+        )
+        self.assertEqual(approved.status_code, 200, approved.content)
+        grant.refresh_from_db()
+        self.assertEqual(grant.status, 'approved')
+
+        self.client.logout()
+        self.login('rung-player')
+        after = self.client.get('/api/rewards/').json()
+        row = next(item for item in after['rungAwards'] if item['id'] == grant.id)
+        self.assertEqual(row['awardName'], 'Secret Voucher')
+        self.assertEqual(row['awardValue'], 'voucher-code')
+
+
 class BenchmarkGameIntegrityTests(TestCase):
     def setUp(self):
         self.client=Client(enforce_csrf_checks=False)
@@ -3189,6 +3420,37 @@ class EarlyGameCompletionTests(TestCase):
             if item['assignmentId'] == assignment.id
         )
         self.assertEqual(row['status'], 'completed')
+
+    def test_past_assignment_due_date_marks_game_ended_and_blocks_play(self):
+        game = self._reaction_game(retries=3)
+        assignment = GameAssignment.objects.create(
+            game=game,
+            assigned_by=self.worker_user,
+            target_profile=self.player,
+            due_at=timezone.now() - timedelta(days=1),
+        )
+        row = next(
+            item for item in self.client.get('/api/challenges/').json()['items']
+            if item['assignmentId'] == assignment.id
+        )
+        self.assertEqual(row['status'], 'expired')
+        self.assertTrue(row['due_at'])
+        dashboard = self.client.get('/api/dashboard/').json()
+        dashboard_row = next(
+            item for item in dashboard['challenges']
+            if item['assignmentId'] == assignment.id
+        )
+        self.assertEqual(dashboard_row['status'], 'expired')
+        started = self.client.post('/api/games/start/', data=json.dumps({
+            'gameId': game.id, 'assignmentId': assignment.id,
+        }), content_type='application/json')
+        self.assertEqual(started.status_code, 400, started.content)
+        self.assertIn('ended', started.json()['detail'].lower())
+        finished = self.client.post('/api/games/finish/', data=json.dumps({
+            'assignmentId': assignment.id, 'gameId': game.id,
+        }), content_type='application/json')
+        self.assertEqual(finished.status_code, 400, finished.content)
+        self.assertIn('ended', finished.json()['detail'].lower())
 
     def _drawing_game(self, retries=2):
         return Challenge.objects.create(

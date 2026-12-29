@@ -235,6 +235,10 @@ export function Challenges() {
                 ).replace(/_/g, " ");
                 const destination = `/drawings?assignmentId=${c.assignmentId}`;
                 const deadline = c.due_at || c.endAt;
+                const deadlinePassed = deadline
+                  ? new Date(deadline).getTime() < Date.now()
+                  : false;
+                const isEnded = c.status === "expired" || deadlinePassed;
                 const roundsLeft =
                   typeof c.attemptsRemaining === "number"
                     ? c.attemptsRemaining
@@ -286,10 +290,10 @@ export function Challenges() {
                                 Up to {Number(c.xp_reward)} XP
                               </Pill>
                             )}
-                            {c.status === "upcoming" ? (
+                            {!isEnded && c.status === "upcoming" ? (
                               <Countdown until={c.startAt} />
-                            ) : c.status === "live" ? (
-                              <Countdown until={c.endAt} />
+                            ) : !isEnded && c.status === "live" ? (
+                              <Countdown until={deadline || c.endAt} />
                             ) : null}
                           </div>
                           <h3>{c.title}</h3>
@@ -297,6 +301,7 @@ export function Challenges() {
                           <div className="game-card-footer">
                             <div className="game-card-info">
                               {roundsLeft !== null &&
+                                !isEnded &&
                                 c.status !== "completed" &&
                                 c.retries && (
                                   <span>
@@ -309,7 +314,11 @@ export function Challenges() {
                                 )}
                               {deadline && c.status !== "completed" && (
                                 <span>
-                                  {c.due_at ? "Due" : "Ends"}{" "}
+                                  {isEnded
+                                    ? "Ended on"
+                                    : c.due_at
+                                      ? "Due"
+                                      : "Ends"}{" "}
                                   {new Date(deadline).toLocaleDateString(
                                     undefined,
                                     {
@@ -322,6 +331,7 @@ export function Challenges() {
                             </div>
                             <div className="challenge-action">
                               {c.status === "live" &&
+                              !isEnded &&
                               (c.kind === "drawing" || c.gameType) ? (
                                 <span className="button primary">
                                   {isExpanded ? (
@@ -337,6 +347,8 @@ export function Challenges() {
                                 </span>
                               ) : c.status === "completed" ? (
                                 <Pill icon={CheckCircle2}>Completed</Pill>
+                              ) : isEnded ? (
+                                <Pill icon={Clock}>Ended</Pill>
                               ) : c.status === "upcoming" ? (
                                 <Pill icon={Clock}>Coming up</Pill>
                               ) : (
@@ -353,21 +365,32 @@ export function Challenges() {
                             {Number(c.xp_reward || 0) > 0 && (
                               <Pill icon={Trophy}>Up to {Number(c.xp_reward)} XP</Pill>
                             )}
-                            {typeof c.attemptsRemaining === "number" && (
-                              <Pill icon={RotateCcw}>
-                                {roundsLeft ?? ""} of {c.retries} round
-                                {c.retries === 1 ? "" : "s"} left
-                              </Pill>
-                            )}
+                            {typeof c.attemptsRemaining === "number" &&
+                              !isEnded &&
+                              c.status !== "completed" && (
+                                <Pill icon={RotateCcw}>
+                                  {roundsLeft ?? ""} of {c.retries} round
+                                  {c.retries === 1 ? "" : "s"} left
+                                </Pill>
+                              )}
                             {deadline && c.status !== "completed" && (
                               <Pill icon={Clock3}>
-                                {c.due_at ? "Due" : "Ends"} {formatGameDate(deadline)}
+                                {isEnded
+                                  ? "Ended on"
+                                  : c.due_at
+                                    ? "Due"
+                                    : "Ends"}{" "}
+                                {formatGameDate(deadline)}
                               </Pill>
                             )}
                           </div>
                           <div className="game-card-expand-actions">
-                            {c.status === "live" &&
-                            (c.kind !== "drawing" || attemptsUsed > 0) ? (
+                            {isEnded ? (
+                              <Pill icon={Clock}>Ended</Pill>
+                            ) : c.status === "completed" ? (
+                              <Pill icon={CheckCircle2}>Completed</Pill>
+                            ) : c.status === "live" &&
+                              (c.kind !== "drawing" || attemptsUsed > 0) ? (
                               <>
                                 <Button
                                   icon={Play}

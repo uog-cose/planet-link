@@ -587,10 +587,10 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
         </div>
       </CollapsibleCard>
       <CollapsibleCard
-        title="Prize fulfilment"
-        description="When a young person reveals a physical or other prize, hand it over and mark the transaction complete."
+        title="Prize approvals & fulfilment"
+        description="When a young person scratches a physical, voucher, QR, text or other prize, approve it and mark it as given once you hand it over."
         icon={PackageCheck}
-        summary={`${fulfillments.filter((x) => x.status === "pending").length} outstanding`}
+        summary={`${fulfillments.filter((x) => x.status === "pending").length} pending`}
       >
         <div className="fulfillment-list">
           {fulfillments.length ? (
@@ -600,24 +600,27 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
                   <strong>{x.claim__award_name}</strong>
                   <span>
                     {x.claim__profile__gamertag} · {x.claim__reward__name}
+                    {x.claim__award_type ? ` · ${x.claim__award_type}` : ""}
                   </span>
                 </div>
                 <Pill icon={x.status === "fulfilled" ? PackageCheck : Clock3}>
-                  {x.status === "fulfilled" ? "Completed" : "Outstanding"}
+                  {x.status === "fulfilled"
+                    ? "Given to young person"
+                    : "Pending approval"}
                 </Pill>
                 {x.status === "pending" && (
                   <Button
                     icon={PackageCheck}
                     onClick={() => setConfirm({ kind: "fulfill", id: x.id })}
                   >
-                    Mark completed
+                    Mark as given
                   </Button>
                 )}
               </div>
             ))
           ) : (
             <p className="muted">
-              No revealed prizes are waiting for fulfilment.
+              No scratched prizes are waiting for approval.
             </p>
           )}
         </div>
@@ -627,14 +630,14 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
         title={
           confirm?.kind === "delete"
             ? "Delete scratch card?"
-            : "Complete prize transaction?"
+            : "Mark prize as given?"
         }
         body={
           confirm?.kind === "delete"
             ? "This removes the card and its active assignments. Existing claim history is retained."
-            : `Mark this prize as handed over. This creates an audit record.`
+            : `Confirm you have approved this prize and handed it over to the young person. This creates an audit record.`
         }
-        confirmLabel={confirm?.kind === "delete" ? "Delete" : "Mark completed"}
+        confirmLabel={confirm?.kind === "delete" ? "Delete" : "Mark as given"}
         danger={confirm?.kind === "delete"}
         onCancel={() => setConfirm(null)}
         onConfirm={async () => {
@@ -646,7 +649,7 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
               : { action: "fulfill", fulfillmentId: c.id },
             c.kind === "delete"
               ? "Scratch card deleted"
-              : "Prize marked completed",
+              : "Prize marked as given",
           );
         }}
       />

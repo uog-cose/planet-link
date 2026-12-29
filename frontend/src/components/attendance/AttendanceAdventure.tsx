@@ -552,12 +552,7 @@ export function AttendanceAdventure({
                 />
                 <div>
                   <strong>{reward.name}</strong>
-                  {reward.description && <span>{reward.description}</span>}
-                  {(reward.awardCount ?? 0) > 0 && (
-                    <small>
-                      {reward.awardCount} reward{reward.awardCount === 1 ? "" : "s"} available
-                    </small>
-                  )}
+                  <span>Scratch in Rewards to reveal your prize</span>
                 </div>
               </article>
             ))}

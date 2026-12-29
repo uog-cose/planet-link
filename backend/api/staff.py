@@ -525,6 +525,14 @@ def staff_rewards(request):
         if fulfillment.status=='fulfilled': return ok({'detail':'This reward is already marked as fulfilled'},409)
         fulfillment.status='fulfilled'; fulfillment.fulfilled_by=request.user; fulfillment.fulfilled_at=timezone.now(); fulfillment.notes=str(body.get('notes','')).strip()[:240]; fulfillment.save(update_fields=['status','fulfilled_by','fulfilled_at','notes'])
         AuditLog.objects.create(actor=request.user,action='reward_fulfilled',target=str(fulfillment.claim_id),detail={'award':fulfillment.claim.award_name,'profileId':fulfillment.claim.profile_id})
+        if fulfillment.claim.award_type in {'qr','text'}:
+            body_text=f'{fulfillment.claim.award_name} is ready to view in Rewards.'
+        else:
+            body_text=f'{fulfillment.claim.award_name} has been marked as handed over.'
+        create_notification(
+            profile=fulfillment.claim.profile,title='Prize approved',body=body_text,
+            kind='reward',url='/rewards',
+        )
         return ok({'ok':True,'status':'fulfilled'})
     if body.get('action')=='update':
         try: reward=Reward.objects.get(pk=int(body.get('rewardId')),programme=active_programme_for(actor),active=True)
