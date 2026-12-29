@@ -112,11 +112,16 @@ def approval_counts(request):
     actor=profile_for(request)
     programme=active_programme_for(actor)
     if not programme:
-        return ok({'total':0,'publicPoints':0,'pointAwards':0,'accountDeletions':0})
+        return ok({'total':0,'publicPoints':0,'pointAwards':0,'accountDeletions':0,'scratchPrizes':0})
+    scratch_prizes=0
     if actor.role=='admin':
         point_awards=PointAwardRequest.objects.filter(status='pending',target__programme=programme).count()
         public_points=PublicPointRequest.objects.filter(status='pending',target__programme=programme).count()
         account_deletions=Profile.objects.filter(deletion_requested=True,programme=programme,user__is_active=True).count()
+        scratch_prizes=RewardFulfillment.objects.filter(
+            status='pending', claim__reward__programme=programme,
+            claim__award_type__in=['physical','voucher','qr','text','other'],
+        ).count()
     elif actor.role=='worker':
         point_awards=PointAwardRequest.objects.filter(status='pending',target__programme=programme,requested_by=request.user).count()
         public_points=PublicPointRequest.objects.filter(
@@ -126,12 +131,16 @@ def approval_counts(request):
             models.Q(programme__isnull=True, target__programme=programme)
         ).count()
         account_deletions=0
+        scratch_prizes=RewardFulfillment.objects.filter(
+            status='pending', claim__reward__programme=programme,
+            claim__award_type__in=['physical','voucher','qr','text','other'],
+        ).count()
     else:
-        point_awards=public_points=account_deletions=0
+        point_awards=public_points=account_deletions=scratch_prizes=0
     # Workers also need a visible badge for public-member point submissions waiting for review.
     # Keep the total scoped to the approvals surfaced from the points workspace.
     total = point_awards + public_points
-    return ok({'total':total,'publicPoints':public_points,'pointAwards':point_awards,'accountDeletions':account_deletions})
+    return ok({'total':total,'publicPoints':public_points,'pointAwards':point_awards,'accountDeletions':account_deletions,'scratchPrizes':scratch_prizes})
 
 @require_http_methods(["GET","POST","DELETE"])
 def notification_sounds(request):

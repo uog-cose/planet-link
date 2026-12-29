@@ -1050,6 +1050,8 @@ class RungRewardApprovalTests(TestCase):
         self.assertNotIn('awardCount', reward_item)
         self.assertNotIn('description', dashboard.json()['rewardCards'][0])
         self.assertNotIn('awardCount', dashboard.json()['rewardCards'][0])
+        self.assertEqual(dashboard.json()['pendingRewardsCount'], 1)
+        self.assertEqual(dashboard.json()['pendingGamesCount'], 0)
 
     def test_rung_non_xp_scratch_prize_waits_for_staff_approval(self):
         reward = self.make_reward('Mystery Box', [{
@@ -1097,6 +1099,57 @@ class RungRewardApprovalTests(TestCase):
         rewards = self.client.get('/api/rewards/').json()
         claim_row = next(item for item in rewards['scratchAwards'] if item['id'] == body['claimId'])
         self.assertEqual(claim_row['status'], 'fulfilled')
+
+    def test_staff_fulfillment_tabs_paginate_ten_and_update_approval_badge(self):
+        reward = self.make_reward('Pizza Card', [{
+            'name': 'Pizza', 'type': 'physical', 'value': 'pizza',
+            'quantity': 20, 'remaining': 20, 'available': True,
+        }])
+        for i in range(12):
+            claim = ScratchClaim.objects.create(
+                reward=reward, profile=self.player,
+                award_name=f'Pizza {i}', award_type='physical',
+            )
+            RewardFulfillment.objects.create(claim=claim)
+        history_claim = ScratchClaim.objects.create(
+            reward=reward, profile=self.player,
+            award_name='History Pizza', award_type='physical',
+        )
+        RewardFulfillment.objects.create(
+            claim=history_claim, status='fulfilled',
+            fulfilled_by=self.worker_user, fulfilled_at=timezone.now(),
+        )
+        self.login('rung-worker')
+        counts = self.client.get('/api/approvals/count/').json()
+        self.assertEqual(counts['scratchPrizes'], 12)
+        first = self.client.get(
+            '/api/staff/rewards/?fulfillmentStatus=pending&fulfillmentPage=1&fulfillmentLimit=10'
+        ).json()
+        self.assertEqual(len(first['fulfillments']), 10)
+        self.assertEqual(first['fulfillmentMeta']['total'], 12)
+        self.assertEqual(first['fulfillmentMeta']['totalPages'], 2)
+        self.assertTrue(first['fulfillmentMeta']['hasMore'])
+        self.assertEqual(first['fulfillmentCounts'], {'pending': 12, 'fulfilled': 1})
+        second = self.client.get(
+            '/api/staff/rewards/?fulfillmentStatus=pending&fulfillmentPage=2&fulfillmentLimit=10'
+        ).json()
+        self.assertEqual(len(second['fulfillments']), 2)
+        self.assertFalse(second['fulfillmentMeta']['hasMore'])
+        history = self.client.get(
+            '/api/staff/rewards/?fulfillmentStatus=fulfilled&fulfillmentPage=1&fulfillmentLimit=10'
+        ).json()
+        self.assertEqual(len(history['fulfillments']), 1)
+        self.assertEqual(history['fulfillments'][0]['claim__award_name'], 'History Pizza')
+        self.assertEqual(history['fulfillmentMeta']['total'], 1)
+        pending_id = first['fulfillments'][0]['id']
+        fulfilled = self.client.post(
+            '/api/staff/rewards/',
+            data=json.dumps({'action': 'fulfill', 'fulfillmentId': pending_id}),
+            content_type='application/json',
+        )
+        self.assertEqual(fulfilled.status_code, 200, fulfilled.content)
+        counts = self.client.get('/api/approvals/count/').json()
+        self.assertEqual(counts['scratchPrizes'], 11)
 
     def test_pending_scratch_qr_prize_value_is_hidden_until_staff_fulfil(self):
         reward = self.make_reward('QR Box', [{

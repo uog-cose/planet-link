@@ -1,4 +1,4 @@
-const CACHE = "yq-static-v21";
+const CACHE = "yq-static-v24";
 const STATIC = [
   "/",
   "/manifest.webmanifest",

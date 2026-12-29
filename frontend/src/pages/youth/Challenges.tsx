@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
   ChevronUp,
@@ -19,6 +19,8 @@ import { useLiveDashboard } from "../../hooks/useLiveDashboard";
 import { Button, Card, Pill } from "../../components/ui";
 import { EmptyCard } from "../../components/EmptyCard";
 import { QuestArt } from "../../components/QuestArt";
+import { GameLeaderboard } from "../../components/GameLeaderboard";
+import { GamePlayDialog } from "../../components/GamePlayDialog";
 import { GameSession } from "./BenchmarkGame";
 
 function gameArtKind(c: any) {
@@ -69,12 +71,18 @@ function formatGameDate(value?: string | null) {
 }
 
 export function Challenges() {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedPlayId = searchParams.get("play");
+  const requestedPlayHandled = useRef(false);
   const [items, setItems] = useState<any[]>([]),
     [query, setQuery] = useState(""),
     [filter, setFilter] = useState("all");
   const [gamesLoading, setGamesLoading] = useState(true);
   const [gamesError, setGamesError] = useState("");
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [playingGame, setPlayingGame] = useState<any | null>(null);
+  const [leaderboardRefresh, setLeaderboardRefresh] = useState(0);
 
   const load = useCallback(() => {
     setGamesError("");
@@ -98,6 +106,25 @@ export function Challenges() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!requestedPlayId) {
+      requestedPlayHandled.current = false;
+      return;
+    }
+    if (gamesLoading || requestedPlayHandled.current) return;
+    requestedPlayHandled.current = true;
+    const target = items.find(
+      (item) => String(item.assignmentId) === String(requestedPlayId),
+    );
+    if (target && target.status === "live") {
+      setExpandedId(target.assignmentId);
+      setPlayingGame({ ...target });
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete("play");
+    setSearchParams(next, { replace: true });
+  }, [requestedPlayId, gamesLoading, items, searchParams, setSearchParams]);
+
   useLiveDashboard("dashboard", () => {
     void load();
   });
@@ -114,7 +141,10 @@ export function Challenges() {
         method: "POST",
         body: JSON.stringify({ assignmentId }),
       })
-        .then(() => void load())
+        .then(() => {
+          setLeaderboardRefresh((n) => n + 1);
+          void load();
+        })
         .catch((e) => setGamesError((e as Error).message));
     },
     [load],
@@ -127,9 +157,20 @@ export function Challenges() {
           item.assignmentId === assignmentId ? { ...item, ...patch } : item,
         ),
       );
+      setPlayingGame((prev: any) =>
+        prev && prev.assignmentId === assignmentId
+          ? { ...prev, ...patch }
+          : prev,
+      );
     },
     [],
   );
+
+  const closeGame = useCallback(() => {
+    setPlayingGame(null);
+    setLeaderboardRefresh((n) => n + 1);
+    void load();
+  }, [load]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -234,7 +275,19 @@ export function Challenges() {
                   c.gameType || c.shape || "challenge",
                 ).replace(/_/g, " ");
                 const destination = `/drawings?assignmentId=${c.assignmentId}`;
-                const deadline = c.due_at || c.endAt;
+                const deadlines = [c.due_at, c.endAt]
+                  .filter(Boolean)
+                  .sort(
+                    (a: string, b: string) =>
+                      new Date(a).getTime() - new Date(b).getTime(),
+                  );
+                const deadline = deadlines[0] || null;
+                const deadlineIsDue = Boolean(
+                  deadline &&
+                    c.due_at &&
+                    new Date(c.due_at).getTime() ===
+                      new Date(deadline).getTime(),
+                );
                 const deadlinePassed = deadline
                   ? new Date(deadline).getTime() < Date.now()
                   : false;
@@ -316,7 +369,7 @@ export function Challenges() {
                                 <span>
                                   {isEnded
                                     ? "Ended on"
-                                    : c.due_at
+                                    : deadlineIsDue
                                       ? "Due"
                                       : "Ends"}{" "}
                                   {new Date(deadline).toLocaleDateString(
@@ -363,7 +416,9 @@ export function Challenges() {
                           <div className="game-card-expand-body">
                             <p>{c.description || ""}</p>
                             {Number(c.xp_reward || 0) > 0 && (
-                              <Pill icon={Trophy}>Up to {Number(c.xp_reward)} XP</Pill>
+                              <Pill icon={Trophy}>
+                                Up to {Number(c.xp_reward)} XP
+                              </Pill>
                             )}
                             {typeof c.attemptsRemaining === "number" &&
                               !isEnded &&
@@ -377,7 +432,7 @@ export function Challenges() {
                               <Pill icon={Clock3}>
                                 {isEnded
                                   ? "Ended on"
-                                  : c.due_at
+                                  : deadlineIsDue
                                     ? "Due"
                                     : "Ends"}{" "}
                                 {formatGameDate(deadline)}
@@ -389,59 +444,44 @@ export function Challenges() {
                               <Pill icon={Clock}>Ended</Pill>
                             ) : c.status === "completed" ? (
                               <Pill icon={CheckCircle2}>Completed</Pill>
-                            ) : c.status === "live" &&
-                              (c.kind !== "drawing" || attemptsUsed > 0) ? (
+                            ) : c.status === "live" ? (
                               <>
                                 <Button
                                   icon={Play}
                                   onClick={() => {
-                                    try {
-                                      window.sessionStorage.setItem(
-                                        "yq_autostart_game",
-                                        String(c.assignmentId),
-                                      );
-                                    } catch {
-                                      // sessionStorage can be unavailable in private mode
+                                    if (c.kind === "drawing") {
+                                      navigate(destination);
+                                      return;
                                     }
-                                    load();
+                                    setPlayingGame({ ...c });
                                   }}
-                                  >
-                                  Play
+                                >
+                                  {c.kind === "drawing"
+                                    ? "Open"
+                                    : attemptsUsed > 0
+                                      ? "Play again"
+                                      : "Play"}
                                 </Button>
                                 <Button
                                   variant="secondary"
                                   icon={Flag}
                                   onClick={() => finishGame(c.assignmentId)}
-                                  >
-                                  Finish game
-                                </Button>
-                              </>
-                            ) : attemptsUsed > 0 && c.status === "live" ? (
-                              <>
-                                <Button
-                                  icon={RotateCcw}
-                                  onClick={() => {
-                                    // Play again - reset attempts and start
-                                    try {
-                                      window.sessionStorage.removeItem("yq_autostart_game");
-                                    } catch {}
-                                    load();
-                                  }}
-                                  >
-                                  Play again
-                                </Button>
-                                <Button
-                                  variant="secondary"
-                                  icon={Flag}
-                                  onClick={() => finishGame(c.assignmentId)}
-                                  >
+                                >
                                   Finish game
                                 </Button>
                               </>
                             ) : (
-                              <Pill icon={LockKeyhole}>Unavailable</Pill>
+                              <Pill icon={LockKeyhole}>
+                                {c.status === "upcoming"
+                                  ? "Coming up"
+                                  : "Unavailable"}
+                              </Pill>
                             )}
                           </div>
+                          <GameLeaderboard
+                            gameId={c.id}
+                            refreshKey={leaderboardRefresh}
+                          />
                         </div>
                       )}
                     </Card>
@@ -468,6 +508,21 @@ export function Challenges() {
               </div>
             </Card>
           )}
+      {playingGame && (
+        <GamePlayDialog title={playingGame.title} onClose={closeGame}>
+          <GameSession
+            key={playingGame.assignmentId}
+            game={playingGame}
+            embedded
+            autoStart
+            onGameChange={(patch) =>
+              updateItem(playingGame.assignmentId, patch)
+            }
+            onRefresh={() => void load()}
+            onExit={closeGame}
+          />
+        </GamePlayDialog>
+      )}
     </div>
   );
 }

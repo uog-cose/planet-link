@@ -70,6 +70,16 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
     [youth, setYouth] = useState<any[]>([]),
     [assignments, setAssignments] = useState<any[]>([]),
     [fulfillments, setFulfillments] = useState<any[]>([]),
+    [fulfillmentTab, setFulfillmentTab] = useState<"pending" | "history">(
+      "pending",
+    ),
+    [fulfillmentPage, setFulfillmentPage] = useState(1),
+    [fulfillmentMeta, setFulfillmentMeta] = useState<any>(null),
+    [fulfillmentCounts, setFulfillmentCounts] = useState({
+      pending: 0,
+      fulfilled: 0,
+    }),
+    [fulfillmentsLoading, setFulfillmentsLoading] = useState(false),
     [f, setF] = useState<any>(draft()),
     [query, setQuery] = useState(""),
     [confirm, setConfirm] = useState<any>(null),
@@ -79,24 +89,42 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
     [dialogPlayers, setDialogPlayers] = useState<string[]>([]),
     [dialogLoading, setDialogLoading] = useState(false);
   const { show } = useToast();
-  const load = () =>
-    api<any>("/staff/rewards/")
+  const load = (
+    tab: "pending" | "history" = fulfillmentTab,
+    page: number = fulfillmentPage,
+  ) => {
+    const status = tab === "pending" ? "pending" : "fulfilled";
+    setFulfillmentsLoading(true);
+    return api<any>(
+      `/staff/rewards/?fulfillmentStatus=${status}&fulfillmentPage=${page}&fulfillmentLimit=10`,
+    )
       .then((r) => {
         setItems(r.items || []);
         setGroups(r.groups || []);
         setYouth(r.youth || []);
         setAssignments(r.assignments || []);
         setFulfillments(r.fulfillments || []);
+        setFulfillmentMeta(r.fulfillmentMeta || null);
+        setFulfillmentCounts({
+          pending: Number(
+            r.fulfillmentMeta?.pending ?? r.fulfillmentCounts?.pending ?? 0,
+          ),
+          fulfilled: Number(
+            r.fulfillmentMeta?.fulfilled ?? r.fulfillmentCounts?.fulfilled ?? 0,
+          ),
+        });
       })
       .catch((e) =>
         show(
           e instanceof Error ? e.message : "Unable to load scratch cards",
           "error",
         ),
-      );
+      )
+      .finally(() => setFulfillmentsLoading(false));
+  };
   useEffect(() => {
-    load();
-  }, []);
+    void load(fulfillmentTab, fulfillmentPage);
+  }, [fulfillmentTab, fulfillmentPage]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q
@@ -183,6 +211,13 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
           ? `${message}: ${r.updatedCount} young people updated.`
           : message;
       show(detail, "success");
+      if (body.action === "fulfill") {
+        window.dispatchEvent(new CustomEvent("yq-approval-changed"));
+        if (fulfillmentTab === "pending" && fulfillmentPage > 1) {
+          setFulfillmentPage(fulfillmentPage - 1);
+          return;
+        }
+      }
       await load();
     } catch (e) {
       show(e instanceof Error ? e.message : "Action failed", "error");
@@ -590,10 +625,42 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
         title="Prize approvals & fulfilment"
         description="When a young person scratches a physical, voucher, QR, text or other prize, approve it and mark it as given once you hand it over."
         icon={PackageCheck}
-        summary={`${fulfillments.filter((x) => x.status === "pending").length} pending`}
+        summary={`${fulfillmentCounts.pending} pending`}
       >
+        <div
+          className="account-role-tabs fulfillment-tabs"
+          role="tablist"
+          aria-label="Prize approval status"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={fulfillmentTab === "pending"}
+            className={fulfillmentTab === "pending" ? "active" : ""}
+            onClick={() => {
+              setFulfillmentTab("pending");
+              setFulfillmentPage(1);
+            }}
+          >
+            Pending <span>{fulfillmentCounts.pending}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={fulfillmentTab === "history"}
+            className={fulfillmentTab === "history" ? "active" : ""}
+            onClick={() => {
+              setFulfillmentTab("history");
+              setFulfillmentPage(1);
+            }}
+          >
+            History <span>{fulfillmentCounts.fulfilled}</span>
+          </button>
+        </div>
         <div className="fulfillment-list">
-          {fulfillments.length ? (
+          {fulfillmentsLoading ? (
+            <p className="muted">Loading prize approvals…</p>
+          ) : fulfillments.length ? (
             fulfillments.map((x) => (
               <div className={`fulfillment-row ${x.status}`} key={x.id}>
                 <div>
@@ -601,6 +668,9 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
                   <span>
                     {x.claim__profile__gamertag} · {x.claim__reward__name}
                     {x.claim__award_type ? ` · ${x.claim__award_type}` : ""}
+                    {x.status === "fulfilled" && x.fulfilled_at
+                      ? ` · Given ${new Date(x.fulfilled_at).toLocaleDateString()}`
+                      : ""}
                   </span>
                 </div>
                 <Pill icon={x.status === "fulfilled" ? PackageCheck : Clock3}>
@@ -620,10 +690,37 @@ export function RewardsConfig({ embedded = false }: { embedded?: boolean }) {
             ))
           ) : (
             <p className="muted">
-              No scratched prizes are waiting for approval.
+              {fulfillmentTab === "pending"
+                ? "No scratched prizes are waiting for approval."
+                : "No approved prizes yet."}
             </p>
           )}
         </div>
+        {fulfillmentMeta && fulfillmentMeta.total > 0 && (
+          <div className="audit-pagination fulfillment-pagination">
+            <Button
+              variant="secondary"
+              disabled={fulfillmentsLoading || fulfillmentMeta.page <= 1}
+              onClick={() =>
+                setFulfillmentPage(Math.max(1, fulfillmentMeta.page - 1))
+              }
+            >
+              Previous
+            </Button>
+            <span className="muted">
+              Page {fulfillmentMeta.page} of{" "}
+              {fulfillmentMeta.totalPages || 1} · {fulfillmentMeta.total}{" "}
+              records
+            </span>
+            <Button
+              variant="secondary"
+              disabled={fulfillmentsLoading || !fulfillmentMeta.hasMore}
+              onClick={() => setFulfillmentPage(fulfillmentMeta.page + 1)}
+            >
+              Next
+            </Button>
+          </div>
+        )}
       </CollapsibleCard>
       <ConfirmDialog
         open={!!confirm}

@@ -508,13 +508,19 @@ const navByRole: Record<
   ],
 };
 
-function ApprovalNavItem({ href, labelKey, Icon, active }: any) {
+function ApprovalNavItem({
+  href,
+  labelKey,
+  Icon,
+  active,
+  countKey = "total",
+}: any) {
   const [count, setCount] = useState(0);
   const load = useCallback(() => {
     api<any>("/approvals/count/")
-      .then((r) => setCount(Number(r.total || 0)))
+      .then((r) => setCount(Number(r?.[countKey] || 0)))
       .catch(() => {});
-  }, []);
+  }, [countKey]);
   useEffect(() => {
     let alive = true;
     const onChanged = () => {
@@ -554,7 +560,9 @@ export function Shell({
 }) {
   const nav = useNavigate();
   const loc = useLocation();
-  const { data: youthData } = useDashboardData(auth?.role === "youth");
+  const { data: youthData, refresh: refreshYouthData } = useDashboardData(
+    auth?.role === "youth",
+  );
   const youthProfile = auth?.role === "youth" ? youthData?.profile : null;
   const [programmeOptions, setProgrammeOptions] = useState<any[]>([]);
   const [selectedProgrammeId, setSelectedProgrammeId] = useState<number | "">("");
@@ -632,6 +640,18 @@ export function Shell({
       );
     };
   }, [auth?.role]);
+  useEffect(() => {
+    if (auth?.role !== "youth") return;
+    const onActivity = () => {
+      void refreshYouthData();
+    };
+    window.addEventListener("yq-api-mutated", onActivity);
+    window.addEventListener("yq-notification-received", onActivity);
+    return () => {
+      window.removeEventListener("yq-api-mutated", onActivity);
+      window.removeEventListener("yq-notification-received", onActivity);
+    };
+  }, [auth?.role, refreshYouthData]);
   async function switchProgramme(programmeId: number) {
     if (!programmeId || programmeId === selectedProgrammeId) return;
     try {
@@ -652,6 +672,29 @@ export function Shell({
     nav("/change-password", { replace: true });
     return null;
   }
+  const youthBadgeCounts: Record<string, number> = {
+    "/games": Math.max(
+      0,
+      Number(
+        youthData?.pendingGamesCount ??
+          (Array.isArray(youthData?.challenges)
+            ? youthData.challenges.filter(
+                (item: any) =>
+                  item?.status === "live" || item?.status === "upcoming",
+              ).length
+            : 0),
+      ),
+    ),
+    "/rewards": Math.max(
+      0,
+      Number(
+        youthData?.pendingRewardsCount ??
+          (Array.isArray(youthData?.rewardCards)
+            ? youthData.rewardCards.length
+            : 0),
+      ),
+    ),
+  };
   if (auth.role === "youth")
     return (
       <div className="app-shell role-youth">
@@ -666,23 +709,37 @@ export function Shell({
           </div>
           <nav className="sidebar-nav">
             <div className="sidebar-nav-main">
-              {navByRole.youth.map(([href, labelKey, Comp]) => (
-                <Link
-                  key={href}
-                  className={
-                    loc.pathname === href ||
-                    (href === "/rewards" && loc.pathname.startsWith("/rewards"))
-                      ? "active"
-                      : ""
-                  }
-                  to={href}
-                  onMouseEnter={() => preloadRoute(href, auth.role)}
-                  onFocus={() => preloadRoute(href, auth.role)}
-                >
-                  <Comp size={19} />
-                  <span>{t(labelKey)}</span>
-                </Link>
-              ))}
+              {navByRole.youth.map(([href, labelKey, Comp]) => {
+                const badgeCount = youthBadgeCounts[href] || 0;
+                return (
+                  <Link
+                    key={href}
+                    className={
+                      loc.pathname === href ||
+                      (href === "/rewards" &&
+                        loc.pathname.startsWith("/rewards"))
+                        ? "active"
+                        : ""
+                    }
+                    to={href}
+                    onMouseEnter={() => preloadRoute(href, auth.role)}
+                    onFocus={() => preloadRoute(href, auth.role)}
+                  >
+                    <Comp size={19} />
+                    <span>{t(labelKey)}</span>
+                    {badgeCount > 0 && (
+                      <span
+                        className="nav-count"
+                        aria-label={`${badgeCount} pending ${
+                          href === "/games" ? "games" : "rewards"
+                        }`}
+                      >
+                        {badgeCount > 99 ? "99+" : badgeCount}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
             </div>
             <div className="sidebar-nav-utility">
               <Link
@@ -834,13 +891,19 @@ export function Shell({
         <nav className="sidebar-nav">
           <div className="sidebar-nav-main">
             {navItems.map(([href, labelKey, Comp]) =>
-              href === "/worker/points" ? (
+              href === "/worker/points" ||
+              href === "/worker/scratch-cards" ? (
                 <ApprovalNavItem
                   key={href}
                   href={href}
                   labelKey={labelKey}
                   Icon={Comp as LucideIcon}
                   active={loc.pathname === href}
+                  countKey={
+                    href === "/worker/scratch-cards"
+                      ? "scratchPrizes"
+                      : "total"
+                  }
                 />
               ) : (
                 <Link

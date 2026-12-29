@@ -379,6 +379,7 @@ def dashboard(request):
     now=timezone.now()
     reward_qs=Reward.objects.filter(programme=programme,active=True).filter(models.Q(start_at__isnull=True)|models.Q(start_at__lte=now)).filter(models.Q(end_at__isnull=True)|models.Q(end_at__gte=now))
     reward_cards=[]
+    pending_rewards_count=0
     for r in reward_qs.order_by('end_at','id'):
         assigned=RewardAssignment.objects.filter(reward=r,active=True).filter(
             models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
@@ -398,13 +399,15 @@ def dashboard(request):
             available = sum(max(0, int(a.get('remaining', a.get('quantity', 1)) or 0)) for a in inventory if isinstance(a, dict) and a.get('available', True) and str(a.get('name', '')).strip())
         has_claim = not eligible_assignment
         if assigned and (available or int(r.fallback_xp or 0)>0) and not has_claim:
-            reward_cards.append({'id':r.id,'name':r.name,'endAt':r.end_at})
-            if len(reward_cards)>=3: break
+            pending_rewards_count += 1
+            if len(reward_cards)<3:
+                reward_cards.append({'id':r.id,'name':r.name,'endAt':r.end_at})
     reward_available=bool(reward_cards)
     assignments=GameAssignment.objects.filter(game__programme=programme,game__active=True,active=True).filter(
         models.Q(target_profile=p) | models.Q(target_group__members=p, target_group__programme=programme)
     ).filter(models.Q(game__end_at__isnull=True)|models.Q(game__end_at__gte=now)).select_related("game").order_by("game__start_at","game__due_at", "-target_profile_id", "-assigned_at")
     challenges=[]
+    pending_games_count=0
     xp_awarded_assignment_ids=_xp_awarded_assignment_ids(p)
     for a in assignments:
         attempts=DrawingSubmission.objects.filter(profile=p,game=a.game,assignment=a).count() if a.game.kind=='drawing' else (GameAttempt.objects.filter(profile=p,game=a.game,assignment=a,started_at__gte=a.assigned_at).count() if a.game.kind in GAME_TYPES else 0)
@@ -413,9 +416,10 @@ def dashboard(request):
         status='live' if not a.game.start_at or a.game.start_at<=now else 'upcoming'
         if _game_has_ended(a.game, a, now): status='expired'
         elif (a.completed_at is not None or attempts>=a.game.retries_per_player) and a.game.kind in {'drawing',*GAME_TYPES.keys()}: status='completed'
-        challenges.append({"id":a.game.id,"title":a.game.title,"description":a.game.description,"xp_reward":a.game.xp_reward,"due_at":a.due_at or a.game.due_at,"assignmentId":a.id,"kind":a.game.kind,"shape":a.game.shape,"scoreRanges":a.game.score_ranges,"gameConfig":a.game.game_config,"startAt":a.game.start_at,"endAt":a.game.end_at,"status":status,"attemptsUsed":attempts,"attemptsRemaining":0 if a.completed_at is not None else max(0,a.game.retries_per_player-attempts),"retries":a.game.retries_per_player})
-        if len(challenges)>=8:
-            break
+        if status in {'live','upcoming'}:
+            pending_games_count += 1
+        if len(challenges)<8:
+            challenges.append({"id":a.game.id,"title":a.game.title,"description":a.game.description,"xp_reward":a.game.xp_reward,"due_at":a.due_at or a.game.due_at,"assignmentId":a.id,"kind":a.game.kind,"shape":a.game.shape,"scoreRanges":a.game.score_ranges,"gameConfig":a.game.game_config,"startAt":a.game.start_at,"endAt":a.game.end_at,"status":status,"attemptsUsed":attempts,"attemptsRemaining":0 if a.completed_at is not None else max(0,a.game.retries_per_player-attempts),"retries":a.game.retries_per_player})
     drawings = list(p.drawing_submissions.filter(game__programme=programme).order_by("-created_at")[:5].values("id", "title", "score", "status", "feedback", "created_at", "game_id"))
     recent_xp=list(p.xp_transactions.filter(programme=programme).order_by('-created_at')[:8].values('amount','source','reason','created_at'))
     game_rows=list(p.game_attempts.filter(game__programme=programme,status='completed').select_related('game','assignment').order_by('-completed_at')[:20])
@@ -526,7 +530,7 @@ def dashboard(request):
         .order_by('-created_at', '-id')[:100]
     )
     rung_award_payloads = [youth_grant_payload(grant) for grant in rung_grants]
-    return ok({"loginStreak": login_streak_payload, "onsiteAttendanceStreak": attendance_streak_payload, "profile": {"gamertag": p.gamertag, "avatar": p.avatar, "avatarImageUrl": (request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None), "milestoneTier": milestone_tier(p, programme), "milestoneColor": milestone_color(p, programme), "milestoneNumber": milestone_number(p, programme), "currentXp": progress.current_xp, "lifetimeXp": progress.lifetime_xp, "level": progress.level, "streak": current_attendance_streak(p, programme), "groupXp": sum(int(g.get('xp',0) or 0) for g in groups)}, "groups": groups, "skills": skills, "badges": badges, "personalBests": personal_bests, "achievementStats": {"unlocked": achievement_unlocked, "total": achievement_total}, "awards": awards, "levelRungs": level_rungs, "rungAwards": rung_award_payloads, "rungAwardsPendingCount": sum(1 for grant in rung_grants if grant.status == 'pending'), "notifications": notes, "challenges": challenges, "drawings": drawings, "recentXp": recent_xp, "attendanceStats":{"last7":attendance_last7,"last28":attendance_last28,"daysLast7":sum(attendance_last7),"daysLast28":sum(attendance_last28),"trend":attendance_trend}, "attendanceHistory": attendance_history, "rewardCards": reward_cards, "rewardAvailable": reward_available, "activityTabs":{"attendance":list(p.attendances.filter(programme=programme).order_by("-attended_at")[:10].values("attended_at","attendance_date")),"scratch":list(p.scratch_claims.filter(reward__programme=programme).order_by("-claimed_at")[:10].values("award_name","amount","claimed_at")),"games":game_activity,"pointsAssigned":points_assigned,"publicPoints":list(p.xp_transactions.filter(programme=programme,source__in=["public","public-points"]).order_by("-created_at")[:10].values("amount","reason","created_at"))}, "programme": programme and {"name":programme.name,"location":programme.location,"theme":programme.theme,"target_xp":programme.target_xp,"theme_config":programme.theme_config,"milestones":programme.milestones,"dashboardConfig":((programme.public_config or {}).get("youthDashboard", {}) if isinstance(programme.public_config,dict) else {})}, **events})
+    return ok({"loginStreak": login_streak_payload, "onsiteAttendanceStreak": attendance_streak_payload, "profile": {"gamertag": p.gamertag, "avatar": p.avatar, "avatarImageUrl": (request.build_absolute_uri(f'/api/profile/avatar-image/{p.id}/') if p.avatar_image else None), "milestoneTier": milestone_tier(p, programme), "milestoneColor": milestone_color(p, programme), "milestoneNumber": milestone_number(p, programme), "currentXp": progress.current_xp, "lifetimeXp": progress.lifetime_xp, "level": progress.level, "streak": current_attendance_streak(p, programme), "groupXp": sum(int(g.get('xp',0) or 0) for g in groups)}, "groups": groups, "skills": skills, "badges": badges, "personalBests": personal_bests, "achievementStats": {"unlocked": achievement_unlocked, "total": achievement_total}, "awards": awards, "levelRungs": level_rungs, "rungAwards": rung_award_payloads, "rungAwardsPendingCount": sum(1 for grant in rung_grants if grant.status == 'pending'), "notifications": notes, "challenges": challenges, "drawings": drawings, "recentXp": recent_xp, "attendanceStats":{"last7":attendance_last7,"last28":attendance_last28,"daysLast7":sum(attendance_last7),"daysLast28":sum(attendance_last28),"trend":attendance_trend}, "attendanceHistory": attendance_history, "rewardCards": reward_cards, "rewardAvailable": reward_available, "pendingGamesCount": pending_games_count, "pendingRewardsCount": pending_rewards_count, "activityTabs":{"attendance":list(p.attendances.filter(programme=programme).order_by("-attended_at")[:10].values("attended_at","attendance_date")),"scratch":list(p.scratch_claims.filter(reward__programme=programme).order_by("-claimed_at")[:10].values("award_name","amount","claimed_at")),"games":game_activity,"pointsAssigned":points_assigned,"publicPoints":list(p.xp_transactions.filter(programme=programme,source__in=["public","public-points"]).order_by("-created_at")[:10].values("amount","reason","created_at"))}, "programme": programme and {"name":programme.name,"location":programme.location,"theme":programme.theme,"target_xp":programme.target_xp,"theme_config":programme.theme_config,"milestones":programme.milestones,"dashboardConfig":((programme.public_config or {}).get("youthDashboard", {}) if isinstance(programme.public_config,dict) else {})}, **events})
 
 @require_http_methods(["POST"])
 def xp(request):

@@ -30,6 +30,7 @@ type Game = {
   scoreRanges: any[];
   startAt: string | null;
   endAt: string | null;
+  due_at?: string | null;
   retries: number;
   attemptsUsed: number;
   attemptsRemaining: number | null;
@@ -398,7 +399,16 @@ export function Drawings({ liveTick = 0 }: { liveTick?: number }) {
     );
   const roundsLeft = Math.max(0, Number(game.attemptsRemaining ?? 0));
   const isUpcoming = game.status === "upcoming";
-  const isExpired = game.status === "expired";
+  const deadlines = [game.due_at, game.endAt]
+    .filter((value): value is string => Boolean(value))
+    .sort(
+      (a: string, b: string) =>
+        new Date(a).getTime() - new Date(b).getTime(),
+    );
+  const deadline = deadlines[0] || null;
+  const isExpired =
+    game.status === "expired" ||
+    Boolean(deadline && new Date(deadline).getTime() < Date.now());
   const isCompleted =
     game.status === "completed" ||
     (!isUpcoming && !isExpired && roundsLeft <= 0);
