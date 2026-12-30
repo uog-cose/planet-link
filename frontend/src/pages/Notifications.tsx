@@ -84,9 +84,13 @@ export function Notifications() {
     }
   }
   const icon = (kind: string) =>
-    kind === "reward" ? (
+    kind === "behaviour_revoked" ? (
+      <ShieldCheck />
+    ) : kind === "reward" ? (
       <Gift />
-    ) : kind === "help" ? (
+    ) : kind === "help" ||
+      kind === "behaviour" ||
+      kind === "penalty" ? (
       <TriangleAlert />
     ) : kind === "approval" ? (
       <ShieldCheck />
@@ -170,7 +174,7 @@ export function Notifications() {
                   <span>{x.body}</span>
                   <small>{new Date(x.created_at).toLocaleString()}</small>
                 </span>
-                <Pill>{x.kind}</Pill>
+                <Pill>{String(x.kind || "").replace(/_/g, " ")}</Pill>
               </button>
               <button
                 type="button"

@@ -9,12 +9,14 @@ import {
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import {
+  AlertTriangle,
   ArrowRight,
   Clock,
   Flame,
   Gamepad2,
   Gift,
   MapPinned,
+  ShieldAlert,
   Sparkles,
   Star,
   Users,
@@ -227,6 +229,10 @@ export function YouthDashboard() {
     ),
   );
   const rewardAvailable = Boolean(data.rewardAvailable);
+  const behaviourAlerts = Array.isArray(data.behaviour?.active)
+    ? data.behaviour.active
+    : [];
+  const yellowCardsToday = Number(data.behaviour?.yellowCountToday || 0);
   // Young people see the current event, or the next upcoming event.
   // Other future events remain visible as informational grey pins.
   const event = data.currentEvent || data.nextEvent || null;
@@ -303,6 +309,59 @@ export function YouthDashboard() {
             </span> */}
             <h1>Hey, {firstName}!</h1>
             <p>Ready for your next little win?</p>
+            {(behaviourAlerts.length > 0 || yellowCardsToday > 0) && (
+              <div className="yq-kid-behaviour-alerts" role="status">
+                {behaviourAlerts.map((item: any) => (
+                  <div
+                    key={`penalty-${item.id}`}
+                    className={`yq-kid-behaviour-alert ${item.cardType === "yellow" ? "warning" : "danger"}`}
+                  >
+                    <span className="yq-kid-behaviour-alert-icon">
+                      {item.cardType === "yellow" ? (
+                        <AlertTriangle size={20} />
+                      ) : (
+                        <ShieldAlert size={20} />
+                      )}
+                    </span>
+                    <div className="yq-kid-behaviour-alert-copy">
+                      <strong>
+                        {item.autoEscalated ? "Red Card" : item.cardTypeLabel} · Level {item.level} —{" "}
+                        {item.restrictionLabel}
+                      </strong>
+                      <span>{item.message}</span>
+                      {item.requiredRestorative && (
+                        <small
+                          className={
+                            item.restorativeStatus === "completed" ? "done" : ""
+                          }
+                        >
+                          {item.restorativeStatus === "completed"
+                            ? "1-to-1 completed — ask a youth worker to unlock your account."
+                            : "1-to-1 with a youth worker still needed."}
+                        </small>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {yellowCardsToday > 0 && (
+                  <div className="yq-kid-behaviour-alert warning">
+                    <span className="yq-kid-behaviour-alert-icon">
+                      <AlertTriangle size={20} />
+                    </span>
+                    <div className="yq-kid-behaviour-alert-copy">
+                      <strong>Yellow card warning</strong>
+                      <span>
+                        {yellowCardsToday === 1
+                          ? "You received a yellow card today."
+                          : `You have ${yellowCardsToday} yellow cards today.`}{" "}
+                        A second yellow in the same session becomes a Level 2
+                        card.
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="yq-kid-hero-actions">
               {next ? (
                 <Link

@@ -39,7 +39,7 @@ def notification_pending_popups(request):
     p=profile_for(request); programme=active_programme_for(p)
     if not p.notifications_opt_in:
         return ok({"items":[]})
-    kinds={"xp","penalty","reward","achievement","level","attendance","skill","game","approval","group","help"}
+    kinds={"xp","penalty","behaviour","behaviour_revoked","reward","achievement","level","attendance","skill","game","approval","group","help"}
     items=list(p.notifications.filter(popup_delivered_at__isnull=True,kind__in=kinds).order_by("created_at","id")[:50].values("id","title","body","kind","url","created_at"))
     for item in items:
         item['url'] = _notification_url(p, item.get('url'))
@@ -209,7 +209,7 @@ async def notification_events(request):
     @sync_to_async
     def get_pending(ids=None):
         try:
-            kinds = {"xp", "penalty", "reward", "achievement", "level", "attendance", "skill", "game", "approval", "group", "help"}
+            kinds = {"xp", "penalty", "behaviour", "behaviour_revoked", "reward", "achievement", "level", "attendance", "skill", "game", "approval", "group", "help"}
             qs = Notification.objects.filter(profile_id=profile_id, popup_delivered_at__isnull=True, kind__in=kinds)
             if ids:
                 qs = qs.filter(id__in=ids)

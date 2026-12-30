@@ -18,6 +18,7 @@ import {
 import { Login } from "./pages/auth/Login";
 import { ErrorPage, AppErrorBoundary } from "./components/feedback/ErrorPage";
 import { Shell } from "./components/layout/Shell";
+import { YouthAccessGate } from "./features/behaviour/components/YouthAccessGate";
 import { User } from "./types";
 import { ToastProvider, useToast } from "./components/ToastProvider";
 import { AwardCelebration } from "./components/AwardCelebration";
@@ -71,7 +72,7 @@ function GlobalApiErrorNotice() {
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail || {};
-      if (Number(detail.status) === 401) return;
+      if (Number(detail.status) === 401 || Number(detail.status) === 423) return;
       show(
         String(detail.message || "Something went wrong. Please try again."),
         "error",
@@ -368,10 +369,25 @@ export function App() {
           />
           <Route
             path="/change-password"
-            element={<ChangePassword onLoggedOut={() => setAuth(null)} />}
+            element={
+              auth?.role === "youth" ? (
+                <YouthAccessGate auth={auth} setAuth={setAuth} />
+              ) : (
+                <ChangePassword onLoggedOut={() => setAuth(null)} />
+              )
+            }
           />
           <Route path="/check-in" element={<AttendanceCheckIn />} />
-          <Route path="*" element={<Shell auth={auth} setAuth={setAuth} />} />
+          <Route
+            path="*"
+            element={
+              auth?.role === "youth" ? (
+                <YouthAccessGate auth={auth} setAuth={setAuth} />
+              ) : (
+                <Shell auth={auth} setAuth={setAuth} />
+              )
+            }
+          />
           <Route path="*" element={<ErrorPage kind="404" />} />
           </Routes>
         </Suspense>

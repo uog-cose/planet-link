@@ -459,7 +459,7 @@ export function AdminConfig() {
       <div className="page">
         <div className="page-title">
           <div>
-            <span className="eyebrow">{t("configure").toUpperCase()}</span>
+            <span className="eyebrow">{t("programmeControl").toUpperCase()}</span>
             <h2>{t("programmeControl")}</h2>
           </div>
           <Target size={34} />
@@ -472,7 +472,7 @@ export function AdminConfig() {
     <div className="page">
       <div className="page-title">
         <div>
-          <span className="eyebrow">{t("configure").toUpperCase()}</span>
+          <span className="eyebrow">{t("programmeControl").toUpperCase()}</span>
           <h2>{t("programmeControl")}</h2>
           <p>{t("configHelp")}</p>
         </div>

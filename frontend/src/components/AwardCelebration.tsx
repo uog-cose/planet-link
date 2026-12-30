@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Trophy, X, TrendingDown } from "lucide-react";
+import { Trophy, X, TrendingDown, TriangleAlert } from "lucide-react";
 import { Pill } from "./ui";
 import { api } from "../api";
 import { notificationTargetUrl } from "../utils/notificationUrl";
@@ -15,6 +15,8 @@ export type AwardDetail = {
   kind?:
     | "xp"
     | "penalty"
+    | "behaviour"
+    | "behaviour-revoked"
     | "game-score"
     | "reward"
     | "approval"
@@ -149,7 +151,11 @@ export function AwardCelebration({ enabled = true }: { enabled?: boolean }) {
     const performance =
       typeof d.performance === "number" ? d.performance : null;
     if (sessionStorage.getItem("yq_celebration_sound") !== "off") {
-      if (d.kind === "penalty" || Number(d.xp || 0) < 0)
+      if (
+        d.kind === "penalty" ||
+        d.kind === "behaviour" ||
+        Number(d.xp || 0) < 0
+      )
         playSound("/sounds/points-down.wav");
       else if (d.kind === "game-score" && performance !== null) {
         playSound(
@@ -169,7 +175,11 @@ export function AwardCelebration({ enabled = true }: { enabled?: boolean }) {
           window.setTimeout(() => {
             if (!cancelled) playMotivation(d.title || "");
           }, 260);
-      } else if (["xp", "reward", "approval"].includes(String(d.kind)))
+      } else if (
+        ["xp", "reward", "approval", "behaviour-revoked"].includes(
+          String(d.kind),
+        )
+      )
         playSound("/sounds/achievement.wav");
     }
     return () => {
@@ -210,6 +220,7 @@ export function AwardCelebration({ enabled = true }: { enabled?: boolean }) {
   if (!award || typeof document === "undefined") return null;
   const negative =
     award.kind === "penalty" ||
+    award.kind === "behaviour" ||
     award.kind === "approval-rejected" ||
     Number(award.xp || 0) < 0;
   return createPortal(
@@ -250,7 +261,9 @@ export function AwardCelebration({ enabled = true }: { enabled?: boolean }) {
           <X size={18} />
         </button>
         <div className="award-icon">
-          {negative ? (
+          {award.kind === "behaviour" ? (
+            <TriangleAlert size={30} />
+          ) : negative ? (
             <TrendingDown size={30} />
           ) : (
             <img
@@ -263,8 +276,12 @@ export function AwardCelebration({ enabled = true }: { enabled?: boolean }) {
         <span className="eyebrow">
           {award.kind === "approval-rejected"
             ? "REQUEST DECLINED"
-            : negative
-              ? "POINTS UPDATE"
+            : award.kind === "behaviour-revoked"
+              ? "CARD REVOKED"
+              : award.kind === "behaviour"
+                ? "BEHAVIOUR UPDATE"
+              : negative
+                ? "POINTS UPDATE"
               : award.kind === "reward"
                 ? "REWARD UNLOCKED"
                 : award.kind === "game-score"

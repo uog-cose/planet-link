@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'core.apps.CoreConfig',
     'api',
+    'behaviour',
 ]
 
 
@@ -35,6 +36,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'core.middleware.IdleSessionMiddleware',
     'core.middleware.RequestIdMiddleware',
+    'behaviour.middleware.BehaviourRestrictionMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
 ]
 

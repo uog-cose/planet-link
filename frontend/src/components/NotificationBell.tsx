@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Gift,
   Info,
+  ShieldCheck,
   TriangleAlert,
   X,
   Trash2,
@@ -135,9 +136,13 @@ export function NotificationBell({
     closePanel();
   };
   const icon = (kind: string) =>
-    kind === "reward" ? (
+    kind === "behaviour_revoked" ? (
+      <ShieldCheck size={17} />
+    ) : kind === "reward" ? (
       <Gift size={17} />
-    ) : kind === "help" ? (
+    ) : kind === "help" ||
+      kind === "behaviour" ||
+      kind === "penalty" ? (
       <TriangleAlert size={17} />
     ) : kind === "level" ? (
       <CheckCircle2 size={17} />
@@ -230,7 +235,7 @@ export function NotificationBell({
                           <small>{new Date(x.created_at).toLocaleString()}</small>
                         </span>
                       </button>
-                      <Pill>{x.kind}</Pill>
+                      <Pill>{String(x.kind || "").replace(/_/g, " ")}</Pill>
                       <button
                         type="button"
                         className="icon-btn notification-item-close"

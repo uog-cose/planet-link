@@ -268,7 +268,7 @@ a:focus-visible {
     width: 100%;
     max-width: 1480px;
     margin: 0 auto;
-    padding: 32px clamp(18px, 4vw, 52px) 72px;
+    padding: 32px clamp(18px, 3vw, 42px) 72px;
     min-width: 0
 }
 

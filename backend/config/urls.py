@@ -19,6 +19,7 @@ urlpatterns = [
     # Keep Django's built-in admin separate from the React /admin application.
     path('django-admin/', admin.site.urls),
     path('api/', include('api.urls')),
+    path('api/behaviour/', include('behaviour.urls')),
 ]
 
 from django.conf import settings

@@ -18,6 +18,7 @@ import {
 import { api, setClientAuthenticated } from "../../api";
 import { CONFIG } from "../../config";
 import { t } from "../../i18n";
+import { BehaviourPage } from "../../features/behaviour/BehaviourPage";
 import {
   Gamepad2,
   HelpCircle,
@@ -197,7 +198,9 @@ function preloadRoute(path: string, role: User["role"]) {
 
 function notificationToAward(n: any): AwardDetail {
   const negative =
-    n.kind === "penalty" || /^[-−]\d+\s*XP/i.test(String(n.title));
+    n.kind === "penalty" ||
+    n.kind === "behaviour" ||
+    /^[-−]\d+\s*XP/i.test(String(n.title));
   const reward = n.kind === "reward";
   const xpMatch =
     String(n.title || "").match(/([+-]\d+)\s*XP/i) ||
@@ -209,17 +212,21 @@ function notificationToAward(n: any): AwardDetail {
     n.kind === "approval" && /declined|rejected/i.test(String(n.title));
   const kind: AwardDetail["kind"] = declined
     ? "approval-rejected"
-    : negative
-      ? "penalty"
-      : reward
-        ? "reward"
-        : n.kind === "game"
-          ? "game-score"
-          : n.kind === "approval"
-            ? "approval"
-            : n.kind === "help"
-              ? "help"
-              : "xp";
+    : n.kind === "behaviour"
+      ? "behaviour"
+      : n.kind === "behaviour_revoked"
+        ? "behaviour-revoked"
+        : negative
+          ? "penalty"
+          : reward
+            ? "reward"
+            : n.kind === "game"
+              ? "game-score"
+              : n.kind === "approval"
+                ? "approval"
+                : n.kind === "help"
+                  ? "help"
+                  : "xp";
   return {
     notificationId: Number(n.id),
     title: n.title,
@@ -488,6 +495,7 @@ const navByRole: Record<
   worker: [
     ["/worker", "overview", Home],
     ["/worker/points", "assignPoints", ClipboardCheck],
+    ["/behaviour", "behaviourManagement", Users],
     ["/worker/games", "games", Gamepad2],
     ["/worker/scratch-cards", "scratchCards", Gift],
     ["/worker/accounts", "accounts", Users],
@@ -499,6 +507,7 @@ const navByRole: Record<
   admin: [
     ["/admin", "overview", Home],
     ["/worker/points", "assignPoints", ClipboardCheck],
+    ["/behaviour", "behaviourManagement", Users],
     ["/admin/stats", "stats", BarChart3],
     ["/admin/people", "accountsAndGroups", Users],
     ["/admin/control-surfaces", "controlSurfaces", SlidersHorizontal],
@@ -1056,6 +1065,7 @@ export function Shell({
           <Route path="/worker/games" element={<GameEditor />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="/admin/stats" element={<AdminStats />} />
+          <Route path="/behaviour" element={<BehaviourPage />} />
           <Route path="/admin/control-surfaces" element={<ControlSurfaces />} />
           <Route path="/admin/instances" element={<ProgrammeInstances />} />
           <Route path="/admin/people" element={<PeopleGroups />} />
